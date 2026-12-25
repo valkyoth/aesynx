@@ -38,8 +38,8 @@ struct PublishedFabricMessage {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PairwiseSpscQueue<const CAPACITY: usize> {
-    // Non-Sync by design: this is the single-producer/single-consumer fabric
-    // model. A live multicore ring must replace the plain indices with
+    // Sequential single-producer/single-consumer model only.
+    // A live multicore ring must replace the plain indices with
     // architecture-backed atomic slot ownership and cache-line layout rules.
     // Copy is model-only here because no sequence allocator lives in this type;
     // live shared-memory rings must become linear ownership objects.
@@ -173,10 +173,15 @@ impl<const CAPACITY: usize> PairwiseSpscQueue<CAPACITY> {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// The sequence allocator must not be duplicated.
+///
+/// ```compile_fail
+/// fn duplicate(pair: &aesynx_ipc::CorePairPingPong<1>) -> aesynx_ipc::CorePairPingPong<1> {
+///     pair.clone()
+/// }
+/// ```
+#[derive(Debug, Eq, PartialEq)]
 pub struct CorePairPingPong<const CAPACITY: usize> {
-    // Deliberately non-Copy: `next_seq` is the sole authoritative sequence
-    // allocator for this pair. Copying it would fork the sequence space.
     root_core: ValidatedCoreId,
     peer_core: ValidatedCoreId,
     root_to_peer: PairwiseSpscQueue<CAPACITY>,
@@ -210,6 +215,19 @@ impl<const CAPACITY: usize> CorePairPingPong<CAPACITY> {
     }
 
     pub fn run_once(&mut self) -> Result<PingPongReport, FabricError> {
+        // Ping, pong, then fill each direction once. Counter exhaustion must
+        // leave the pair idle, even if it would occur on the very last send.
+        let sends = u64::try_from(CAPACITY)
+            .ok()
+            .and_then(|n| n.checked_mul(2))
+            .and_then(|n| n.checked_add(2))
+            .ok_or(FabricError::SequenceOverflow)?;
+        if self.next_seq.checked_add(sends).is_none()
+            || self.backpressure_events.checked_add(2).is_none()
+        {
+            return Err(FabricError::SequenceOverflow);
+        }
+
         let ping_seq = push_message(
             &mut self.root_to_peer,
             &mut self.next_seq,
@@ -219,7 +237,7 @@ impl<const CAPACITY: usize> CorePairPingPong<CAPACITY> {
             None,
         )?;
         let observed_ping = self.root_to_peer.pop(self.peer_core.get())?;
-        let ordering = observed_ping.ordering();
+        let ping_ordering = observed_ping.ordering();
         let ping = observed_ping.into_value();
         self.require_kind(ping, MessageKind::Ping)?;
 
@@ -232,13 +250,16 @@ impl<const CAPACITY: usize> CorePairPingPong<CAPACITY> {
             Some(MessageId::new(ping_seq)),
         )?;
         let observed_pong = self.peer_to_root.pop(self.root_core.get())?;
+        let pong_ordering = observed_pong.ordering();
         let pong = observed_pong.into_value();
         self.require_kind(pong, MessageKind::Pong)?;
         self.require_reply_to(pong, MessageId::new(ping_seq))?;
 
         let backpressure_ok = self.prove_backpressure()?;
-        let release_acquire_ok = ordering.producer_publish() == Ordering::Release
-            && ordering.consumer_observe() == Ordering::Acquire;
+        let release_acquire_ok = [ping_ordering, pong_ordering].iter().all(|ordering| {
+            ordering.producer_publish() == Ordering::Release
+                && ordering.consumer_observe() == Ordering::Acquire
+        });
 
         Ok(PingPongReport {
             ping_seq,
@@ -302,9 +323,10 @@ fn push_message<const CAPACITY: usize>(
     reply_to: Option<MessageId>,
 ) -> Result<u64, FabricError> {
     let seq = *next_seq;
+    let successor = seq.checked_add(1).ok_or(FabricError::SequenceOverflow)?;
     let message = message_with_seq(seq, src, dst, kind, reply_to);
     queue.push(src.get(), message)?;
-    *next_seq = seq.checked_add(1).ok_or(FabricError::SequenceOverflow)?;
+    *next_seq = successor;
 
     Ok(seq)
 }
@@ -380,67 +402,4 @@ pub enum FabricError {
 }
 
 #[cfg(test)]
-mod tests {
-    use aesynx_abi::CoreId;
-
-    use crate::{CorePairPingPong, FabricError, LiveCoreSet, PairwiseSpscQueue, ValidatedCoreId};
-
-    struct TwoCoreSet;
-
-    impl LiveCoreSet for TwoCoreSet {
-        fn contains(&self, core: CoreId) -> bool {
-            core == CoreId::new(0) || core == CoreId::new(1)
-        }
-    }
-
-    #[test]
-    fn ping_pong_reports_sequences_and_backpressure() -> Result<(), FabricError> {
-        let live = TwoCoreSet;
-        let root = ValidatedCoreId::new(CoreId::new(0), &live)
-            .map_err(|_| FabricError::UnexpectedMessage)?;
-        let peer = ValidatedCoreId::new(CoreId::new(1), &live)
-            .map_err(|_| FabricError::UnexpectedMessage)?;
-        let mut fabric = CorePairPingPong::<1>::new(root, peer)?;
-
-        let report = fabric.run_once()?;
-
-        assert_eq!(report.ping_seq, 1);
-        assert_eq!(report.pong_seq, 2);
-        assert_eq!(report.backpressure_events, 2);
-        assert!(report.backpressure_ok);
-        assert!(report.release_acquire_ok);
-
-        Ok(())
-    }
-
-    #[test]
-    fn pairwise_queue_rejects_loopback_pairs() {
-        let live = TwoCoreSet;
-        let root =
-            ValidatedCoreId::new(CoreId::new(0), &live).map_err(|_| FabricError::UnexpectedMessage);
-
-        assert_eq!(
-            root.and_then(|root| PairwiseSpscQueue::<1>::new(root, root)),
-            Err(FabricError::LoopbackPair)
-        );
-    }
-
-    #[test]
-    fn ping_pong_backpressure_drains_generic_capacity() -> Result<(), FabricError> {
-        let live = TwoCoreSet;
-        let root = ValidatedCoreId::new(CoreId::new(0), &live)
-            .map_err(|_| FabricError::UnexpectedMessage)?;
-        let peer = ValidatedCoreId::new(CoreId::new(1), &live)
-            .map_err(|_| FabricError::UnexpectedMessage)?;
-        let mut fabric = CorePairPingPong::<4>::new(root, peer)?;
-
-        let report = fabric.run_once()?;
-
-        assert!(report.backpressure_ok);
-        assert_eq!(report.backpressure_events, 2);
-        assert_eq!(fabric.root_to_peer.len(), 0);
-        assert_eq!(fabric.peer_to_root.len(), 0);
-
-        Ok(())
-    }
-}
+mod tests;
