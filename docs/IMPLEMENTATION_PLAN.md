@@ -2345,8 +2345,8 @@ Kernel QEMU tests:
 - Shell smoke.
 - Driver smoke.
 
-Host-only TLA+ checks: [transactional grants](protocol-models.md) run
-separately from the Rust workspace with `scripts/check-protocols.sh`.
+Host-only TLA+ checks for [transactional grants and fabric queues](protocol-models.md)
+run separately from the Rust workspace with `scripts/check-protocols.sh`.
 
 Further model checking/fuzzing:
 

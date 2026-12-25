@@ -1,6 +1,6 @@
 # Executable protocol specifications
 
-Status: first part of the [v0.37.0.1 specification gate](RELEASE_PLAN.md#v03701---protocol-specification-gate).
+Status: part of the [v0.37.0.1 specification gate](RELEASE_PLAN.md#v03701---protocol-specification-gate).
 These are host-side design checks, not claims about live kernel behavior.
 
 Run `scripts/check-protocols.sh` with Java, curl and sha256sum. The script
@@ -32,7 +32,7 @@ and an attempt to delegate grant authority.
   activate the receiver on acceptance. Only TLC's invariant failure for
   `CommitBeforeUse` counts as the expected result.
 
-## Rust refinement boundary
+### Grant refinement boundary
 
 The current [table grant](../crates/aesynx-cap/src/table.rs) installs the
 receiver immediately. The [IPC smoke](../crates/aesynx-kernel/src/capability_ipc_smoke.rs)
@@ -48,6 +48,42 @@ reports that grant; it does not implement these transaction phases.
 
 Same-transaction redelivery is abstracted as stuttering. This does not check
 wire-level deduplication, competing transactions, post-commit revocation,
-loss of all witnesses, or the Rust implementation. Queue, revoke, derived-edge
-and AP-fencing models and release-note enforcement remain outstanding.
+loss of all witnesses, or the Rust implementation.
+
+## Fabric queue
+
+[FabricQueue.tla](../models/protocols/FabricQueue.tla) models a single
+trusted producer and consumer in one link incarnation. The
+[positive configuration](../models/protocols/FabricQueue.cfg) explores five
+publications at capacities one and two, with zero or one pre-publication
+cancellation. Physical indices wrap; logical sequences never wrap. Request
+IDs stand in for payloads; a retry uses a fresh ID without consuming a
+sequence. Full and empty retries leave the state unchanged.
+
+| Action | Contract and future Rust trace |
+| --- | --- |
+| `Stage`, `Cancel` | Producer owns the draft. Record the request ID, physical slot and generation. Cancellation clears the draft before retry. It cannot retract a published message. |
+| `Publish`, `AcquireTail` | Enqueue takes effect at the producer's release of `tail`. The consumer records its acquired `seenTail` before reading. |
+| `Read`, `Ack` | Match the expected generation and copy the payload. Dequeue completes at release of `head` after the copy. |
+| `AcquireHead`, `Scrub` | The producer records `seenHead` and clears acknowledged slots in order. Only advancement of `scrubbed` permits physical reuse. |
+
+TLC compares the delivered prefix and every unsanitized published slot
+against the publication history. Under weak fairness of both endpoints,
+including eventual cursor refresh, all five requests must drain and storage
+must end empty. CI requires specific invariant failures for
+[reading before publication](../models/protocols/QueueEarlyRead.cfg),
+[skipping acknowledgement acquisition](../models/protocols/QueueEarlyScrub.cfg),
+[leaving a cancelled draft](../models/protocols/QueueDirtyCancel.cfg) and
+[reusing a sequence after wrap](../models/protocols/QueueStaleGeneration.cfg).
+
+The current [ServiceRingQueue](../crates/aesynx-ipc/src/service_queue.rs)
+and [host ring](../models/aesynx-ipc-model/src/ring.rs) are sequential.
+Their ordering labels do not implement these steps. The model assumes
+release/acquire visibility; it does not prove Rust atomic ordering, padding
+scrubbing, interrupt exclusion, doorbell delivery, counter retirement or
+AP execution. Those require separate v0.37.8 evidence.
+
+## Remaining work
+
+Revoke, derived-edge and AP-fencing models and release-note enforcement remain outstanding.
 Rust trace refinement is a separate v0.37.12 gate.

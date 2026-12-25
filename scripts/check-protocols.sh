@@ -41,3 +41,9 @@ expect_violation() {
 check Grant GrantHealthy
 check Grant Grant
 expect_violation Grant GrantPremature CommitBeforeUse
+
+check FabricQueue FabricQueue
+expect_violation FabricQueue QueueEarlyRead PublicationBeforeRead
+expect_violation FabricQueue QueueEarlyScrub AckBeforeScrub
+expect_violation FabricQueue QueueDirtyCancel CancelClearsDraft
+expect_violation FabricQueue QueueStaleGeneration SlotIntegrity

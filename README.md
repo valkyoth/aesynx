@@ -242,7 +242,7 @@ Fuzz and property gates:
 
 | Area | Status | Target |
 | --- | --- | --- |
-| Protocol specifications | In progress | [Transactional copy and move grants](docs/protocol-models.md) are the first host-only model for v0.37.0.1. |
+| Protocol specifications | In progress | [Host-only models](docs/protocol-models.md) for transactional grants and fabric queues in v0.37.0.1. |
 | Real arch mechanisms | Planned | Core identity, timestamp, production page tables, and CPU setup. |
 | Capability services | Planned | Concrete revocation epoch store, audit backend, object registry, and authenticated call paths. |
 | Native userspace | Planned | `aesh`, structured pipelines, WASM components, and capability-scoped command execution. |
