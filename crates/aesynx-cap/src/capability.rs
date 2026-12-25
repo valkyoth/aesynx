@@ -1,10 +1,9 @@
 use core::fmt;
 
-use aesynx_abi::{CapId, ObjectId, PrincipalId, VirtAddr};
+use aesynx_abi::{ObjectId, PrincipalId, VirtAddr};
 
 use crate::{
-    CapGeneration, CapIdError, CapIdParts, CapKind, CapPerms, CapSlotIndex, CapValidationError,
-    DeriveError, DeriveRequest,
+    CapGeneration, CapIdError, CapKind, CapPerms, CapValidationError, DeriveError, DeriveRequest,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -167,6 +166,8 @@ impl Capability {
 
     /// Returns the object generation this capability was minted against.
     ///
+    /// This is not a table slot generation. Use the `CapId` returned by
+    /// the table, not a handle reconstructed from this value.
     /// The authority that owns object-generation state must prevent `u32`
     /// wraparound before minting capabilities for a reused object identity.
     #[must_use]
@@ -182,15 +183,6 @@ impl Capability {
     #[must_use]
     pub const fn kind(&self) -> CapKind {
         self.kind
-    }
-
-    pub const fn id_for_slot(&self, slot: CapSlotIndex) -> Result<CapId, CapIdError> {
-        let generation = match CapGeneration::new(self.generation) {
-            Ok(generation) => generation,
-            Err(error) => return Err(error),
-        };
-
-        Ok(CapIdParts::new(slot, generation).cap_id())
     }
 
     #[must_use]

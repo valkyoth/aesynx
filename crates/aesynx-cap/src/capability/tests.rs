@@ -1,9 +1,9 @@
-use aesynx_abi::{CapId, ObjectId, PrincipalId, VirtAddr};
+use aesynx_abi::{ObjectId, PrincipalId, VirtAddr};
 use core::fmt::{self, Write};
 
 use crate::{
     CapAuditAction, CapAuditError, CapAuditEvent, CapAuditLog, CapIdError, CapKind, CapPerms,
-    CapSlotIndex, CapValidationError, Capability, DeriveError, DeriveRequest, ObjectBoundedRange,
+    CapValidationError, Capability, DeriveError, DeriveRequest, ObjectBoundedRange,
 };
 
 use super::TestCapabilitySpec;
@@ -122,30 +122,17 @@ fn live_validation_rejects_stale_generation_and_epoch() {
 }
 
 #[test]
-fn capability_derives_cap_id_from_slot_and_generation() {
-    let parent = parent_cap(CapPerms::READ);
-
+fn capability_root_rejects_zero_generation() {
     assert_eq!(
-        parent.id_for_slot(CapSlotIndex::new(42)),
-        Ok(CapId::new(0x0000_0003_0000_002a))
-    );
-}
-
-#[test]
-fn capability_id_rejects_zero_generation() {
-    let cap = Capability::new_for_test(TestCapabilitySpec {
-        object_id: ObjectId::new(7),
-        base: None,
-        len: None,
-        perms: CapPerms::READ,
-        owner: PrincipalId::new(1),
-        generation: 0,
-        revocation_epoch: 9,
-        kind: CapKind::Object,
-    });
-
-    assert_eq!(
-        cap.id_for_slot(CapSlotIndex::new(42)),
+        Capability::new_root(
+            ObjectId::new(7),
+            CapKind::Object,
+            PrincipalId::new(1),
+            CapPerms::READ,
+            0,
+            9
+        )
+        .map(|_| ()),
         Err(CapIdError::ZeroGeneration)
     );
 }

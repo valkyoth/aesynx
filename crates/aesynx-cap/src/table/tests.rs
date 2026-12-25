@@ -355,6 +355,22 @@ fn table_rejects_stale_ids_after_revoke() -> Result<(), CapTableError> {
 }
 
 #[test]
+fn recycled_slot_generation_is_independent_of_object_generation() -> Result<(), CapTableError> {
+    let mut table = CapabilityTable::<4>::new();
+    let old = insert_root(&mut table)?;
+    let live = TestLiveAuthority::matching_root();
+    table.revoke_with_audit(old, old, &live, &mut TestAudit::default())?;
+    let new = insert_root(&mut table)?;
+    let old_parts = crate::CapIdParts::from_cap_id(old)?;
+    let new_parts = crate::CapIdParts::from_cap_id(new)?;
+    assert_eq!(old_parts.slot(), new_parts.slot());
+    assert_eq!(new_parts.generation().get(), 2);
+    assert_eq!(table.get(new)?.generation(), 1);
+    assert_eq!(table.get(old).map(|_| ()), Err(CapTableError::StaleId));
+    Ok(())
+}
+
+#[test]
 fn table_fails_closed_when_full() {
     let mut table = CapabilityTable::<1>::new();
 
