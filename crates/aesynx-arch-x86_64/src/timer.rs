@@ -146,12 +146,8 @@ fn install_and_start_timer() -> Result<(), TimerError> {
 #[unsafe(no_mangle)]
 extern "C" fn aesynx_x86_64_timer_dispatch() {
     let tick = TICKS.fetch_add(1, Ordering::AcqRel) + 1;
-    if tick <= TIMER_SMOKE_TARGET_TICKS {
-        crate::serial_println!("timer tick {}", tick);
-    }
     if tick == TIMER_SMOKE_TARGET_TICKS {
         let _ = X86_64InterruptController::disable_irq(IrqLine::new(TIMER_IRQ));
-        crate::serial::write_str("[TEST] timer=ok\n");
     }
     let _ = X86_64InterruptController::acknowledge(IrqLine::new(TIMER_IRQ));
 }

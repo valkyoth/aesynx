@@ -69,11 +69,14 @@ pub use smoke_modules::{
 #[global_allocator]
 static KERNEL_ALLOCATOR: kernel_heap::KernelHeapAllocator = kernel_heap::KernelHeapAllocator::new();
 
-#[cfg(all(
-    target_os = "none",
-    feature = "timer-smoke",
-    not(feature = "panic-smoke"),
-    not(feature = "exception-smoke")
+#[cfg(any(
+    test,
+    all(
+        target_os = "none",
+        feature = "timer-smoke",
+        not(feature = "panic-smoke"),
+        not(feature = "exception-smoke")
+    )
 ))]
 mod timer_smoke_entry;
 

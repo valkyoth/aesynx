@@ -115,6 +115,12 @@ timer tick 3
 [TEST] timer=ok
 ```
 
+IRQ0 counts, masks the timer at the target, and acknowledges the interrupt.
+Only the foreground smoke loop writes the tick and wake records. It consumes
+each recorded tick in order even when serial output lags. Each wait has a
+finite poll budget so an absent IRQ can produce a timeout diagnostic. This
+is a smoke-only bound, not a calibrated timeout or an idle-loop design.
+
 ## Boundaries
 
 This milestone proves:
