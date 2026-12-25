@@ -2223,8 +2223,8 @@ Verification:
 - Each model has at least one positive path and one intentionally broken
   negative variant proving the property catches a relevant bug.
 - Run `scripts/check-protocols.sh` in CI. The
-  [host protocol checks](protocol-models.md) are not evidence for the
-  remaining protocols or live Rust conformance.
+  [host protocol checks](protocol-models.md) do not establish live Rust
+  conformance or hardware ordering.
 - Documentation gate rejects v0.37.1, v0.37.8, v0.37.9, or v0.37.11 release
   notes that claim completion while the matching model is absent.
 

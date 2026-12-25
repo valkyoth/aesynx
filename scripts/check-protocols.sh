@@ -80,3 +80,16 @@ check EdgeRecovery EdgeCleanup
 expect_violation EdgeRecovery EdgeTimeoutLoss LossRequiresFences
 expect_violation EdgeRecovery EdgeReplay NoReplay
 expect_violation EdgeRecovery EdgeEarlyReuse SafeReuse
+
+check ApStartup ApHealthy
+check ApStartup ApAfterTimeout
+check ApStartup ApStartup
+expect_violation ApStartup ApDuplicate UniqueHardware
+expect_violation ApStartup ApLate Permanent action
+expect_violation ApStartup ApRetry Permanent action
+expect_violation ApStartup ApUnfenced ReuseFenced
+expect_violation ApStartup ApStale BoundArrival
+expect_violation ApStartup ApSnapshot BoundArrival
+expect_violation ApStartup ApDescriptor BoundArrival
+expect_violation ApStartup ApWritable Sealed
+expect_violation ApStartup ApReplay CurrentRoute

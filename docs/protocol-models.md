@@ -200,7 +200,38 @@ roles or approvals. The detailed v0.37.1 requirements for canonical manifests,
 capacity accounting, placement, contention, audit storage and wire replay
 still need separate evidence. No multi-parent publication is supported.
 
-## Remaining work
+## AP startup and fencing
 
-The AP-fencing model and release-note enforcement remain outstanding.
-Rust trace refinement is a separate v0.37.12 gate.
+[ApStartup](../models/protocols/ApStartup.tla) follows one bootstrap CPU and
+one application processor (AP) slot in a single boot. It explores two launch
+attempts, a duplicate or replacement hardware ID, topology changes, delayed
+arrivals and replay of the previous online identity.
+
+- The [general run](../models/protocols/ApStartup.cfg) assumes weak fairness
+  of timeout for an attempt that stays pending. It requires no reset or
+  restart. In the permanent profile, a timeout is terminal until reboot.
+- The [restart run](../models/protocols/ApHealthy.cfg) models a future
+  platform that can fence an offline AP before reusing its hardware ID.
+  Two successful launches must produce two different incarnations.
+- The [timeout run](../models/protocols/ApAfterTimeout.cfg) instead times
+  out the first dispatch. The second attempt mints the first live identity.
+  Both future runs assume weak fairness of their specified launch paths.
+
+| Transition | Required Rust trace for later conformance |
+| --- | --- |
+| `Stage`, `Publish` | [CoreTopology](../crates/aesynx-core/src/topology.rs) discovery and ticket generation, bootstrap owner, APIC ID and topology snapshot. Bind [dispatch preflight](../crates/aesynx-core/src/startup_preflight.rs) to the page root, trampoline, parameter page, guarded stack, SIPI generation, doorbell and timer contract. |
+| `Arrive`, `Timeout` | [CoreStartupArrival](../crates/aesynx-core/src/startup.rs) evidence, consumption and parameter sealing, or revocation and quarantine. Only a matching successful attempt mints an incarnation. |
+| `Offline`, `Fence`, `Route` | Retire the online incarnation, record execution fencing, advance topology and compare boot, logical core, incarnation, endpoint, link and table identity before accepting work. |
+
+Negative controls cover duplicate hardware IDs, late arrival, retry despite
+permanent quarantine, reuse without fencing, stale attempts, stale topology,
+wrong page root, writable parameters and old routing evidence. A descriptor
+field is a symbolic identifier, not a physical address. The model assumes
+publication and consumption ordering and an effective platform fence.
+It does not execute INIT/SIPI, validate CPU barriers, implement hotplug or
+enable live AP queues. Restart remains prohibited without v0.37.11 evidence.
+
+## Release boundary
+
+The specification gate checks bounded designs. Rust trace refinement is a
+separate v0.37.12 gate.
