@@ -19,6 +19,16 @@ pub struct RootCapabilitySpec {
     pub revocation_epoch: u64,
 }
 
+/// Minting a root requires an audit sink, including during bootstrap.
+///
+/// ```compile_fail,E0599
+/// use aesynx_abi::{ObjectId, PrincipalId};
+/// use aesynx_cap::{CapabilityTable, CapKind, CapPerms};
+/// let mut table = CapabilityTable::<1>::new();
+/// let _ = table.insert_root(
+///     ObjectId::new(1), CapKind::Memory, PrincipalId::new(1), CapPerms::READ, 1, 0,
+/// );
+/// ```
 pub struct CapabilityTable<const SLOTS: usize> {
     slots: [CapabilitySlot; SLOTS],
 }
@@ -47,42 +57,10 @@ impl<const SLOTS: usize> CapabilityTable<SLOTS> {
         }
     }
 
-    /// Inserts a new root capability without emitting an audit event.
-    ///
-    /// This is intended for bootstrap-only authority seeding before an audit
-    /// sink exists. Runtime object creation must use `insert_root_with_audit`
-    /// so every authority chain has a mint event.
-    pub fn insert_root(
-        &mut self,
-        object_id: ObjectId,
-        kind: CapKind,
-        owner: PrincipalId,
-        perms: CapPerms,
-        object_generation: u32,
-        revocation_epoch: u64,
-    ) -> Result<CapId, CapTableError> {
-        let slot = self.vacant_slot().ok_or(CapTableError::TableFull)?;
-        let slot_index = slot_index(slot)?;
-        let cap = Capability::new_root(
-            object_id,
-            kind,
-            owner,
-            perms,
-            object_generation,
-            revocation_epoch,
-        )?;
-        let id = cap_id_for_slot(slot_index, self.slots[slot].generation)?;
-
-        self.slots[slot].cap = Some(cap);
-
-        Ok(id)
-    }
-
     /// Inserts a new root capability and records the mint event.
     ///
-    /// Runtime object-creation paths should use this audited entry point. The
-    /// unaudited `insert_root` remains for tightly controlled bootstrap paths
-    /// that have not initialized an audit sink yet.
+    /// Trusted bootstrap/model input only: recording the mint is not proof
+    /// that the caller owns the object or that the supplied epoch is live.
     pub fn insert_root_with_audit(
         &mut self,
         spec: RootCapabilitySpec,
