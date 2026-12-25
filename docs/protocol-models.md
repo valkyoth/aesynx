@@ -88,6 +88,8 @@ AP execution. Those require separate v0.37.8 evidence.
 
 [Revoke.tla](../models/protocols/Revoke.tla) follows one object-wide
 transaction and two required participants from a fixed topology snapshot.
+The model does not construct that set. In v0.37.9 it must also include
+owners of pending retirements on detached edges within the revoke scope.
 Each may start one operation under an existing owner-recorded lease before
 its local fence. The model assumes no new proof issuance during preparation.
 Neither an epoch bump nor a timeout counts as a participant acknowledgement.
@@ -98,7 +100,8 @@ Neither an epoch bump nor a timeout counts as a participant acknowledgement.
 | `Begin`, `Complete` | Distinguish the authorization point from an irreversible side effect. Record the participant, lease and operation ID. |
 | `Discharge` | Record mapping teardown before serialized TLB completion, delegation invalidation, DMA drain, IPC resolution and pending grant cancellation. |
 | `Acknowledge`, `Commit` | The journal decision linearizes success only after both participants acknowledge. Prospective requires fences; strong additionally requires all obligations and accepted operations to drain. |
-| `Timeout`, `NotifyUncontained` | Record failure. If fences are missing, return `FailedUncontained` without waiting for isolation or discharging work. |
+| `Timeout`, `NotifyUncontained` | Record failure. If confirmation is incomplete, return `FailedUncontained` without waiting for isolation or discharging work. |
+| `Isolate`, `RecordFence` | Distinguish a local fence or verified hardware stop from receipt of its evidence in the coordinator journal. Neither proves drain. |
 | `Report` | Record final success or containment. If the caller is still waiting, return `Revoked` for commit or `FailedContained` for contained failure. Never revise an earlier reply. |
 | `Crash`, `Recover` | Before final reporting, recover the decision and any caller reply or resume preparation. Record the new owner incarnation and journal evidence. |
 
@@ -111,13 +114,19 @@ allowed. Timeout alone is not containment: until fenced, an unreachable
 participant may still start work using an old lease. Containment stops new
 starts but does not erase accepted work or change failure to success.
 Final reporting assumes a platform can enforce isolation if late fences
-never arrive. The [caller progress run](../models/protocols/RevokeResponsive.cfg)
-drops that assumption: with fair coordinator recovery, timeout and reply
+never arrive and that all confirmations eventually reach the journal.
+The [caller progress run](../models/protocols/RevokeResponsive.cfg)
+drops both assumptions: with fair coordinator recovery, timeout and reply
 processing, the caller eventually gets one stable result. No time bound is
 proved. The [outage run](../models/protocols/RevokeOutage.cfg) forces both
 participants and hardware isolation to remain unavailable. The caller gets
 `FailedUncontained` while quarantine continues. No reply by itself permits
 resource reuse: require independent evidence of full drain.
+The [missing evidence run](../models/protocols/RevokeMissingEvidence.cfg)
+stops both peers but delivers only one confirmation. The caller still gets
+`FailedUncontained` and no final containment report. A
+[negative control](../models/protocols/RevokeTrustRemote.cfg) checks that
+reading remote fence state in place of recorded evidence fails.
 The [recovery run](../models/protocols/RevokeRecovery.cfg) requires one
 late fence and one platform isolation in either order after notification,
 preserving the first reply and all obligations without inferring acknowledgements.

@@ -2719,6 +2719,9 @@ new_root_rights <= requested_rights
     fence. Bind the acknowledgement to the promotion transaction, edge
     generation, leaf incarnation and owner incarnation. Preserve the obligation
     across parent recovery even when the detached edge is no longer traversed;
+  - expose each pending retirement and its owner to the v0.37.9 strong-revoke
+    participant snapshot and timeout path. Serialize snapshot creation with
+    detachment so neither traversal nor the obligation list can miss the owner;
   - until the journal records that acknowledgement, neither publish the new
     root nor report revocation complete on the old path. Missing evidence
     keeps the root inactive. Never infer acknowledgement from timeout or
@@ -4196,8 +4199,15 @@ Deliverables:
 - Two documented revoke classes:
   - Prospective revoke: no operation beginning after the revoke linearization
     point may succeed.
-  - Strong revoke: when revoke returns, no stale operation, mapping, DMA
+  - Strong revoke: when revoke returns `Revoked`, no stale operation, mapping, DMA
     request, delegated entry, or in-flight endpoint operation can still commit.
+- Include owners of outstanding old-incarnation retirements in the strong-revoke
+  participant set for the affected scope, even after edge detachment. Preserve
+  these obligations and deadlines across coordinator recovery. At timeout,
+  return `FailedUncontained` if any participant lacks recorded fence or
+  verified isolation evidence. Isolation can establish containment, but does
+  not substitute for the old owner's retirement acknowledgement, authorize
+  promotion or prove drain.
 - Revocation messages carry object incarnation, previous epoch, new epoch,
   transaction ID, reason code, coordinator proof, and affected authority class.
 - Selective revocation scope carried by every strong-revoke transaction:
@@ -4358,6 +4368,10 @@ Verification:
   With a functioning coordinator but no peer response or isolation, the
   caller must receive failure. Later containment must not change that result,
   fabricate acknowledgements or discharge pending work.
+- Delay or drop evidence from a detached leaf owner after all other owners
+  reply. Test both a silent owner and a local fence whose confirmation never
+  arrives. Require `FailedUncontained`, an inactive root and no resource reuse.
+  Bind late evidence to the exact transaction, epoch and owner incarnation.
 - Coordinator-death tests prove pending strong-revoke transactions recover,
   abort, or quarantine according to a bounded rule.
 - Tests prove quarantine of a dead participant is sufficient to complete strong

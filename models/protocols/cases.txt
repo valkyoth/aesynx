@@ -12,12 +12,14 @@ FabricQueue QueueStaleGeneration SlotIntegrity
 Revoke RevokeHealthy
 Revoke RevokeResponsive
 Revoke RevokeOutage
+Revoke RevokeMissingEvidence
 Revoke RevokeRecovery
 Revoke Revoke
 Revoke RevokeCachedProof NoLateStart action
 Revoke RevokeFreezeOnly StrongDrained
 Revoke RevokeTimeout TimeoutIsFailure
 Revoke RevokeEarlyReport ReportRequiresContainment
+Revoke RevokeTrustRemote ReportRequiresEvidence
 Revoke RevokeForget StableDecision action
 # The stronger guarantee must not hold for a prospective return.
 Revoke RevokeProspective ProspectiveOverclaim action
