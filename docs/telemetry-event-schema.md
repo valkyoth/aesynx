@@ -9,7 +9,9 @@ userspace ABI or persistent log format.
 
 ## Serial Trace Format
 
-Kernel smoke output may include lines prefixed with `trace-event `. Schema v1
+Kernel smoke output includes lines prefixed with `trace-event `. These are
+formatted from the synthetic boot, capability and scheduler events read back
+from the smoke ring, not an ongoing trace of all kernel activity. Schema v1
 uses space-separated `key=value` fields:
 
 ```text
@@ -34,8 +36,8 @@ Supported event kinds:
   capability-fault kind, and scheduler reason labels.
 - Serial lines are bounded to 16 fields before duplicate detection, and decoded
   output is bounded to 4096 trace events per file.
-- The CLI refuses input files larger than 16 MiB before reading them into
-  memory.
+- The CLI checks the size of the opened log and enforces the same 16 MiB
+  limit while reading, using at most one extra byte to detect growth.
 - `core`, `runnable_before`, and `timer_wait_before` must fit the kernel's
   current `u32` telemetry fields; `sequence` and `total_cap_faults` are `u64`.
 - Decoded output is canonicalized from typed values, so accepted numeric fields
@@ -54,13 +56,13 @@ Supported event kinds:
 Decode a QEMU serial log:
 
 ```bash
-cargo xtask trace-decode build/qemu/aesynx-v0.31.0.serial.log
+cargo xtask trace-decode build/qemu/aesynx-v0.37.0.1.serial.log
 ```
 
 The underlying tool also runs directly:
 
 ```bash
-cargo run -p trace-decode -- build/qemu/aesynx-v0.31.0.serial.log
+cargo run -p trace-decode -- build/qemu/aesynx-v0.37.0.1.serial.log
 ```
 
 Current output is line-based:
