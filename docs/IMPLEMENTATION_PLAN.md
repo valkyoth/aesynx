@@ -2345,14 +2345,14 @@ Kernel QEMU tests:
 - Shell smoke.
 - Driver smoke.
 
-Host-only TLA+ checks for [transactional grants and fabric queues](protocol-models.md)
+Host-only TLA+ checks for [grants, queues and revocation](protocol-models.md)
 run separately from the Rust workspace with `scripts/check-protocols.sh`.
 
 Further model checking/fuzzing:
 
 - SPSC ring ordering.
 - Capability derivation.
-- Capability revocation.
+- Selective capability revocation and live mapping invalidation.
 - Object graph reachability.
 - Bytecode parser/verifier.
 

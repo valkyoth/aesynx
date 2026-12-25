@@ -83,7 +83,48 @@ release/acquire visibility; it does not prove Rust atomic ordering, padding
 scrubbing, interrupt exclusion, doorbell delivery, counter retirement or
 AP execution. Those require separate v0.37.8 evidence.
 
+## Revocation
+
+[Revoke.tla](../models/protocols/Revoke.tla) follows one object-wide
+transaction and two required participants from a fixed topology snapshot.
+Each may start one operation under an existing owner-recorded lease before
+its local fence. The model assumes no new proof issuance during preparation.
+Neither an epoch bump nor a timeout counts as a participant acknowledgement.
+
+| Action | Contract and future Rust trace |
+| --- | --- |
+| `Prepare`, `Freeze` | Bind object incarnation, old and new epochs, transaction ID, coordinator incarnation, participant set and revoke class. Record each local deny fence. |
+| `Begin`, `Complete` | Distinguish the authorization point from an irreversible side effect. Record the participant, lease and operation ID. |
+| `Discharge` | Record mapping teardown before serialized TLB completion, delegation invalidation, DMA drain, IPC resolution and pending grant cancellation. |
+| `Acknowledge`, `Commit` | The journal decision linearizes success only after both participants acknowledge. Prospective requires fences; strong additionally requires all obligations and accepted operations to drain. |
+| `Timeout`, `Report` | Record the missing participant and return failure in quarantine. No rollback, acknowledgement or permission to recycle resources is implied. |
+| `Crash`, `Recover` | Before return, a replacement can recover the surviving decision or resume preparation. Record the new owner incarnation and journal evidence. |
+
+The [healthy run](../models/protocols/RevokeHealthy.cfg) requires success
+under weak fairness of forward work, including recovery. In the
+[timeout run](../models/protocols/Revoke.cfg), participants need not respond.
+Preparation, recovery, timeout while waiting, commit when ready and reporting
+must each eventually run if continuously enabled. One coordinator crash is
+allowed. These assumptions guarantee eventual resolution, not a time bound.
+Missing acknowledgements can end in quarantine even if a peer is still
+executing. Strong return guarantees apply only to **successful** revocation.
+
+CI checks counterexamples for [a stale proof](../models/protocols/RevokeCachedProof.cfg),
+[freeze without drain](../models/protocols/RevokeFreezeOnly.cfg),
+[timeout treated as success](../models/protocols/RevokeTimeout.cfg) and
+[a forgotten decision](../models/protocols/RevokeForget.cfg). A separate
+[prospective witness](../models/protocols/RevokeProspective.cfg) requires
+an accepted operation to be able to finish after successful return. That
+trace must be impossible for strong revocation.
+
+The current [RevocationEpochStore](../crates/aesynx-cap/src/revocation.rs)
+and [ObjectRegistry](../crates/aesynx-object/src/registry.rs) implement local
+epoch and liveness checks, not this distributed protocol. The model assumes
+an intact journal, a fenced predecessor and authentic acknowledgements.
+Duplicate decisions stutter. It does not prove wire replay handling, selective
+lineage semantics, real TLB or DMA completion, or safe physical reclamation.
+
 ## Remaining work
 
-Revoke, derived-edge and AP-fencing models and release-note enforcement remain outstanding.
+Derived-edge and AP-fencing models and release-note enforcement remain outstanding.
 Rust trace refinement is a separate v0.37.12 gate.

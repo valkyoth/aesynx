@@ -27,10 +27,15 @@ check() {
 }
 
 expect_violation() {
+    # Distinguish a state invariant (12) from a transition property (13).
+    case "${4:-invariant}" in
+        invariant) category=Invariant; expected=12 ;;
+        action) category='Action property'; expected=13 ;;
+        *) exit 2 ;;
+    esac
     status=0
     check "$1" "$2" > "$work/negative.log" 2>&1 || status=$?
-    # TLC exit 12 is an invariant violation, not a syntax or runtime error.
-    if [ "$status" -ne 12 ] || ! grep -Fxq "Error: Invariant $3 is violated." "$work/negative.log"; then
+    if [ "$status" -ne "$expected" ] || ! grep -Fxq "Error: $category $3 is violated." "$work/negative.log"; then
         cat "$work/negative.log" >&2
         echo "protocols: expected $2 to violate $3" >&2
         exit 1
@@ -47,3 +52,12 @@ expect_violation FabricQueue QueueEarlyRead PublicationBeforeRead
 expect_violation FabricQueue QueueEarlyScrub AckBeforeScrub
 expect_violation FabricQueue QueueDirtyCancel CancelClearsDraft
 expect_violation FabricQueue QueueStaleGeneration SlotIntegrity
+
+check Revoke RevokeHealthy
+check Revoke Revoke
+expect_violation Revoke RevokeCachedProof NoLateStart action
+expect_violation Revoke RevokeFreezeOnly StrongDrained
+expect_violation Revoke RevokeTimeout TimeoutIsFailure
+expect_violation Revoke RevokeForget StableDecision action
+# The stronger guarantee must not hold for a prospective return.
+expect_violation Revoke RevokeProspective ProspectiveOverclaim action
