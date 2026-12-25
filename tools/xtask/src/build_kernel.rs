@@ -29,7 +29,7 @@ const KERNEL_TARGET_MARKERS: &[&str] = &[
     "\"os\": \"aesynx\"",
     "\"panic-strategy\": \"abort\"",
     "\"relocation-model\": \"static\"",
-    "\"target-pointer-width\": \"64\"",
+    "\"target-pointer-width\": 64",
 ];
 
 const KERNEL_LINKER_MARKERS: &[&str] = &[
@@ -133,23 +133,23 @@ fn custom_target_probe(root: &Path) -> ExitCode {
         "xtask: custom target probe uses nightly Cargo build-std and is not the stable release gate"
     );
 
+    // The executable's freestanding entry is specific to target_os = "none".
+    // Probe the no_std library instead of compiling the host-only main stub.
     let mut command = Command::new("cargo");
     command.args([
         "+nightly",
         "build",
-        "-Z",
-        "build-std=core",
+        "-Zjson-target-spec",
+        "-Zbuild-std=core",
         "--target",
         KERNEL_TARGET,
         "-p",
         "aesynx-kernel",
+        "--lib",
     ]);
     command.current_dir(root);
     apply_kernel_rustflags(&mut command, root);
-    run_command(
-        &mut command,
-        "cargo +nightly build -Z build-std=core --target targets/x86_64-unknown-aesynx.json -p aesynx-kernel",
-    )
+    run_command(&mut command, "nightly custom-target kernel library probe")
 }
 
 fn validate_build_files(root: &Path) -> bool {

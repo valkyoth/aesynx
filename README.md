@@ -309,8 +309,8 @@ These commands require Limine 12.3.2 or newer, xorriso, and
 `qemu-system-x86_64`. The generated manifest records the exact Rust, Limine,
 xorriso, and QEMU version banners.
 
-Try the documented custom-target experiment when a nightly toolchain is
-available:
+Try the optional [custom-target library probe](docs/build-skeleton.md) with
+nightly Rust and its `rust-src` component:
 
 ```bash
 cargo xtask build-kernel --custom-target-probe

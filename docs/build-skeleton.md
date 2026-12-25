@@ -21,9 +21,10 @@ The repository contains the first x86_64 kernel build shape:
 
 Aesynx targets Rust stable `1.101.0`. Custom JSON targets usually require a
 `build-std` path for `core`, and that is not enabled as the default project
-path yet. Until the boot pipeline is ready, `cargo xtask build-kernel` performs
-the stable host validation for `aesynx-kernel` and verifies that the custom
-target, linker, and Cargo config files contain the required release markers.
+path. `cargo xtask build-kernel` checks the host crate, verifies metadata
+markers in the target, linker script and Cargo config, then builds the
+freestanding ELF using the built-in `x86_64-unknown-none` target. It does
+not parse the experimental JSON with rustc.
 
 Confirmed with Cargo `1.101.0`: `cargo build -Z build-std=core --target
 targets/x86_64-unknown-aesynx.json -p aesynx-kernel` is still rejected on the
@@ -31,9 +32,11 @@ stable channel. The project should not rely on that path unless a future
 milestone explicitly documents a nightly exception or a stable alternative.
 
 Nightly-only build paths must be documented as exceptions before they are used.
-For experimentation, `cargo xtask build-kernel --custom-target-probe` attempts
-the explicit nightly build-std path with `cargo +nightly`. That command is not
-the v0.2 release gate.
+The optional probe uses `cargo +nightly` with
+[`-Zjson-target-spec`](https://doc.rust-lang.org/nightly/cargo/reference/unstable.html#json-target-spec)
+and `-Zbuild-std=core`. Install the nightly `rust-src` component first.
+The [target format](https://doc.rust-lang.org/nightly/rustc/targets/custom.html)
+is compiler-specific. This probe is not part of the stable release gate.
 
 ## Current Commands
 
@@ -48,8 +51,9 @@ freestanding `x86_64-unknown-none` kernel ELF used by the QEMU image.
 cargo xtask build-kernel --custom-target-probe
 ```
 
-Attempts the custom JSON target with nightly Cargo `build-std`. This is an
-explicit probe for the future kernel-object path, not a stable requirement.
+Compiles the `no_std` kernel library and its dependencies for the custom
+JSON target. This does not link a bootable binary: the current kernel entry
+point is built only for `target_os = "none"`.
 
 ```bash
 cargo xtask image
