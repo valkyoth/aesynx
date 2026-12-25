@@ -8,11 +8,18 @@ use super::{KERNEL_HEAP_PAGE_SIZE, KernelHeapAllocator, KernelHeapError};
 #[repr(align(4096))]
 struct TestHeap([u8; KERNEL_HEAP_PAGE_SIZE * 8]);
 
-fn init_test_allocator() -> Result<(KernelHeapAllocator, TestHeap), KernelHeapError> {
-    let allocator = KernelHeapAllocator::new();
-    let heap = TestHeap([0; KERNEL_HEAP_PAGE_SIZE * 8]);
-    allocator.init_with_bounds(heap.0.as_ptr() as usize, heap.0.len())?;
-    Ok((allocator, heap))
+impl TestHeap {
+    const fn new(byte: u8) -> Self {
+        Self([byte; KERNEL_HEAP_PAGE_SIZE * 8])
+    }
+
+    // The caller owns the backing array in place for the whole test.
+    fn init_allocator(&mut self) -> Result<KernelHeapAllocator, KernelHeapError> {
+        let allocator = KernelHeapAllocator::new();
+        let len = self.0.len();
+        allocator.init_with_bounds(self.0.as_mut_ptr(), len)?;
+        Ok(allocator)
+    }
 }
 
 #[test]
@@ -33,7 +40,8 @@ fn allocation_rejects_before_initialization() -> Result<(), KernelHeapError> {
 
 #[test]
 fn allocation_rejects_reentrant_heap_lock_without_spinning() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
     let layout = Layout::from_size_align(8, 8).map_err(|_error| KernelHeapError::InvalidLayout)?;
 
     allocator.force_lock_for_test(true);
@@ -48,7 +56,8 @@ fn allocation_rejects_reentrant_heap_lock_without_spinning() -> Result<(), Kerne
 
 #[test]
 fn slab_allocations_are_reused_after_free() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
     let layout =
         Layout::from_size_align(64, 64).map_err(|_error| KernelHeapError::InvalidLayout)?;
 
@@ -65,7 +74,8 @@ fn slab_allocations_are_reused_after_free() -> Result<(), KernelHeapError> {
 
 #[test]
 fn large_allocations_use_page_runs_and_free_them() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
     let layout = Layout::from_size_align((KERNEL_HEAP_PAGE_SIZE * 2) + 1, KERNEL_HEAP_PAGE_SIZE)
         .map_err(|_error| KernelHeapError::InvalidLayout)?;
 
@@ -82,7 +92,8 @@ fn large_allocations_use_page_runs_and_free_them() -> Result<(), KernelHeapError
 
 #[test]
 fn large_free_rejects_wrong_layout_without_releasing_run() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
     let layout = Layout::from_size_align((KERNEL_HEAP_PAGE_SIZE * 2) + 1, KERNEL_HEAP_PAGE_SIZE)
         .map_err(|_error| KernelHeapError::InvalidLayout)?;
     let wrong = Layout::from_size_align(KERNEL_HEAP_PAGE_SIZE, KERNEL_HEAP_PAGE_SIZE)
@@ -102,7 +113,8 @@ fn large_free_rejects_wrong_layout_without_releasing_run() -> Result<(), KernelH
 
 #[test]
 fn invalid_slab_free_is_reported_without_releasing_block() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
     let layout =
         Layout::from_size_align(128, 64).map_err(|_error| KernelHeapError::InvalidLayout)?;
     let wrong = Layout::from_size_align(64, 64).map_err(|_error| KernelHeapError::InvalidLayout)?;
@@ -122,7 +134,8 @@ fn invalid_slab_free_is_reported_without_releasing_block() -> Result<(), KernelH
 
 #[test]
 fn double_free_is_reported_without_reallocating_block() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
     let layout =
         Layout::from_size_align(32, 16).map_err(|_error| KernelHeapError::InvalidLayout)?;
 
@@ -138,7 +151,8 @@ fn double_free_is_reported_without_reallocating_block() -> Result<(), KernelHeap
 
 #[test]
 fn free_list_scan_limit_tracks_allocated_slab_pages() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
     let layout =
         Layout::from_size_align(64, 64).map_err(|_error| KernelHeapError::InvalidLayout)?;
 
@@ -155,7 +169,8 @@ fn free_list_scan_limit_tracks_allocated_slab_pages() -> Result<(), KernelHeapEr
 
 #[test]
 fn heap_accounting_underflow_is_visible_without_saturating() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
 
     allocator.record_free(16);
 
@@ -166,7 +181,8 @@ fn heap_accounting_underflow_is_visible_without_saturating() -> Result<(), Kerne
 
 #[test]
 fn heap_accounting_overflow_is_visible_without_panic() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
 
     allocator
         .allocated_bytes
@@ -181,7 +197,8 @@ fn heap_accounting_overflow_is_visible_without_panic() -> Result<(), KernelHeapE
 
 #[test]
 fn slab_page_counter_underflow_is_visible_without_wrapping() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
 
     assert_eq!(
         allocator.release_slab_page_count_locked(2),
@@ -195,7 +212,8 @@ fn slab_page_counter_underflow_is_visible_without_wrapping() -> Result<(), Kerne
 
 #[test]
 fn corrupt_free_list_head_is_rejected_before_pointer_deref() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
     let layout =
         Layout::from_size_align(64, 64).map_err(|_error| KernelHeapError::InvalidLayout)?;
     let first = allocator.allocate_checked(layout)?;
@@ -215,7 +233,8 @@ fn corrupt_free_list_head_is_rejected_before_pointer_deref() -> Result<(), Kerne
 
 #[test]
 fn cyclic_free_list_is_rejected_instead_of_looping() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
     let layout =
         Layout::from_size_align(64, 64).map_err(|_error| KernelHeapError::InvalidLayout)?;
     let first = allocator.allocate_checked(layout)?;
@@ -236,7 +255,8 @@ fn cyclic_free_list_is_rejected_instead_of_looping() -> Result<(), KernelHeapErr
 #[test]
 fn corrupt_free_list_allocation_head_is_rejected_before_pointer_deref()
 -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
     let layout =
         Layout::from_size_align(64, 64).map_err(|_error| KernelHeapError::InvalidLayout)?;
     let ptr = allocator.allocate_checked(layout)?;
@@ -258,7 +278,8 @@ fn corrupt_free_list_allocation_head_is_rejected_before_pointer_deref()
 
 #[test]
 fn slab_memory_is_zeroed_before_reuse() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
     let layout =
         Layout::from_size_align(64, 64).map_err(|_error| KernelHeapError::InvalidLayout)?;
 
@@ -276,7 +297,8 @@ fn slab_memory_is_zeroed_before_reuse() -> Result<(), KernelHeapError> {
 
 #[test]
 fn page_run_memory_is_zeroed_before_reuse() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
     let layout = Layout::from_size_align(KERNEL_HEAP_PAGE_SIZE + 17, KERNEL_HEAP_PAGE_SIZE)
         .map_err(|_error| KernelHeapError::InvalidLayout)?;
     let run_bytes = KERNEL_HEAP_PAGE_SIZE * 2;
@@ -295,9 +317,8 @@ fn page_run_memory_is_zeroed_before_reuse() -> Result<(), KernelHeapError> {
 
 #[test]
 fn page_run_memory_is_zeroed_on_first_allocation() -> Result<(), KernelHeapError> {
-    let allocator = KernelHeapAllocator::new();
-    let heap = TestHeap([0xa5; KERNEL_HEAP_PAGE_SIZE * 8]);
-    allocator.init_with_bounds(heap.0.as_ptr() as usize, heap.0.len())?;
+    let mut heap = TestHeap::new(0xa5);
+    let allocator = heap.init_allocator()?;
     let layout = Layout::from_size_align(KERNEL_HEAP_PAGE_SIZE + 17, KERNEL_HEAP_PAGE_SIZE)
         .map_err(|_error| KernelHeapError::InvalidLayout)?;
     let run_bytes = KERNEL_HEAP_PAGE_SIZE * 2;
@@ -311,7 +332,8 @@ fn page_run_memory_is_zeroed_on_first_allocation() -> Result<(), KernelHeapError
 
 #[test]
 fn stats_track_allocations_frees_and_peak() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
     let slab = Layout::from_size_align(128, 32).map_err(|_error| KernelHeapError::InvalidLayout)?;
     let large = Layout::from_size_align(KERNEL_HEAP_PAGE_SIZE + 1, KERNEL_HEAP_PAGE_SIZE)
         .map_err(|_error| KernelHeapError::InvalidLayout)?;
@@ -335,7 +357,8 @@ fn stats_track_allocations_frees_and_peak() -> Result<(), KernelHeapError> {
 
 #[test]
 fn oversized_allocation_fails_without_advancing_stats() -> Result<(), KernelHeapError> {
-    let (allocator, _heap) = init_test_allocator()?;
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
     let layout = Layout::from_size_align(KERNEL_HEAP_PAGE_SIZE * 16, KERNEL_HEAP_PAGE_SIZE)
         .map_err(|_error| KernelHeapError::InvalidLayout)?;
     let before = allocator.stats()?;
@@ -353,11 +376,18 @@ fn oversized_allocation_fails_without_advancing_stats() -> Result<(), KernelHeap
 #[test]
 fn allocator_init_is_one_shot() -> Result<(), KernelHeapError> {
     let allocator = KernelHeapAllocator::new();
-    let heap = TestHeap([0; KERNEL_HEAP_PAGE_SIZE * 8]);
-
-    allocator.init_with_bounds(heap.0.as_ptr() as usize, heap.0.len())?;
+    let mut heap = TestHeap::new(0);
+    let len = heap.0.len();
+    let start = heap.0.as_mut_ptr();
+    for invalid in [core::ptr::null_mut(), start.wrapping_add(1)] {
+        assert_eq!(
+            allocator.init_with_bounds(invalid, len),
+            Err(KernelHeapError::InvalidLayout)
+        );
+    }
+    allocator.init_with_bounds(start, len)?;
     assert_eq!(
-        allocator.init_with_bounds(heap.0.as_ptr() as usize, heap.0.len()),
+        allocator.init_with_bounds(start, len),
         Err(KernelHeapError::AlreadyInitialized)
     );
     Ok(())

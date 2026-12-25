@@ -78,7 +78,7 @@ impl KernelHeapAllocator {
     pub(super) fn free_list_contains(
         &self,
         class: usize,
-        ptr: usize,
+        target_offset: usize,
     ) -> Result<bool, KernelHeapError> {
         let total_bytes = self.total_pages.load(Ordering::Acquire) * KERNEL_HEAP_PAGE_SIZE;
         let block_size = SLAB_CLASSES[class];
@@ -91,11 +91,10 @@ impl KernelHeapAllocator {
             }
             let offset = decode_valid_offset(head, total_bytes, block_size)
                 .ok_or(KernelHeapError::CorruptFreeList)?;
-            let current = self.ptr_for_offset(offset) as usize;
-            if current == ptr {
+            if offset == target_offset {
                 return Ok(true);
             }
-            head = read_free_next(current as *mut u8);
+            head = read_free_next(self.ptr_for_offset(offset));
             seen += 1;
         }
         Ok(false)
@@ -131,7 +130,7 @@ impl KernelHeapAllocator {
     }
 
     pub(super) fn offset_for_ptr(&self, ptr: usize) -> Result<usize, KernelHeapError> {
-        let start = self.start.load(Ordering::Acquire);
+        let start = self.start.load(Ordering::Acquire).addr();
         let total_bytes = self.total_pages.load(Ordering::Acquire) * KERNEL_HEAP_PAGE_SIZE;
         let Some(end) = start.checked_add(total_bytes) else {
             return Err(KernelHeapError::InvalidFree);
@@ -143,7 +142,7 @@ impl KernelHeapAllocator {
     }
 
     pub(super) fn ptr_for_offset(&self, offset: usize) -> *mut u8 {
-        (self.start.load(Ordering::Acquire) + offset) as *mut u8
+        self.start.load(Ordering::Acquire).wrapping_add(offset)
     }
 
     pub(super) fn record_allocation(&self, bytes: usize) {
@@ -204,6 +203,6 @@ impl KernelHeapAllocator {
 
     #[cfg(test)]
     pub(crate) fn offset_for_ptr_for_test(&self, ptr: *mut u8) -> Result<usize, KernelHeapError> {
-        self.offset_for_ptr(ptr as usize)
+        self.offset_for_ptr(ptr.addr())
     }
 }

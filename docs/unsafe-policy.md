@@ -214,7 +214,7 @@ Status: active candidate in v0.32
 Purpose: isolate the linker-retained static heap backing store and raw-address extraction from allocator policy
 Preconditions: called only by `KernelHeapAllocator` during one-shot initialization before allocations are served
 Unsafe operation: takes the raw address of a private static heap buffer and places that heap in a linker-retained section
-Safety argument: the raw address extraction does not construct a Rust reference, read heap contents, or write heap contents; the returned numeric bound is used only to initialize allocator metadata; the static buffer is private to the kernel heap module and page-aligned by its type
+Safety argument: the raw address extraction does not construct a Rust reference, read heap contents, or write heap contents; the base is retained as an AtomicPtr, and validated offsets derive pointers from that base without converting integer addresses back to pointers; the static buffer is private to the kernel heap module and page-aligned by its type
 Tests/evidence: cargo test -p aesynx-kernel kernel_heap covers one-shot initialization and allocation after initialization; cargo xtask qemu observes the heap smoke markers
 Limitations: the backing heap remains a bounded static kernel buffer until frame-backed heap growth lands
 ```
@@ -247,8 +247,8 @@ Status: test-only evidence in v0.18
 Purpose: let host tests verify zero-before-reuse without placing raw pointer access in the test cases themselves
 Preconditions: compiled only for tests; callers pass live heap allocations returned by `KernelHeapAllocator` and lengths bounded by the allocation's rounded size
 Unsafe operation: writes a byte pattern to a live test allocation and reads bytes back to assert allocator-owned zeroing behavior
-Safety argument: the helpers reject null pointers, are private to the kernel heap test module, and are used only immediately after successful test allocations; production code does not import this module
-Tests/evidence: `cargo test -p aesynx-kernel kernel_heap` runs the slab and page-run zero-before-reuse regression tests that call these helpers
+Safety argument: tests hold each aligned backing array in place and pass a mutable pointer to it; helpers reject null pointers, are private to the kernel heap test module, and are used only while those allocations are live; production code does not import this module
+Tests/evidence: `cargo test -p aesynx-kernel kernel_heap` exercises slab and page-run zeroing. For optional strict-provenance Miri checks, run `MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly miri test --manifest-path /absolute/path/to/aesynx/Cargo.toml -p aesynx-kernel --bin aesynx-kernel kernel_heap` outside the repository so the kernel compiler wrapper is not applied
 Limitations: host-test helpers are not production allocator validation and do not prove raw pointer ownership epoch
 ```
 

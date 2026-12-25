@@ -1,5 +1,5 @@
 use core::alloc::Layout;
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 
 #[cfg(feature = "smp")]
 compile_error!(
@@ -24,7 +24,7 @@ const HEAP_INITIALIZING: usize = 1;
 const HEAP_INITIALIZED: usize = 2;
 
 pub struct KernelHeapAllocator {
-    pub(super) start: AtomicUsize,
+    pub(super) start: AtomicPtr<u8>,
     pub(super) total_pages: AtomicUsize,
     pub(super) state: AtomicUsize,
     pub(super) locked: AtomicBool,
@@ -47,7 +47,7 @@ pub struct KernelHeapAllocator {
 impl KernelHeapAllocator {
     pub const fn new() -> Self {
         Self {
-            start: AtomicUsize::new(0),
+            start: AtomicPtr::new(core::ptr::null_mut()),
             total_pages: AtomicUsize::new(0),
             state: AtomicUsize::new(HEAP_UNINITIALIZED),
             locked: AtomicBool::new(false),
@@ -72,7 +72,11 @@ impl KernelHeapAllocator {
         self.init_with_bounds(kernel_heap_start(), KERNEL_HEAP_BYTES)
     }
 
-    pub(crate) fn init_with_bounds(&self, start: usize, len: usize) -> Result<(), KernelHeapError> {
+    pub(super) fn init_with_bounds(
+        &self,
+        start: *mut u8,
+        len: usize,
+    ) -> Result<(), KernelHeapError> {
         if self
             .state
             .compare_exchange(
@@ -86,7 +90,7 @@ impl KernelHeapAllocator {
             return Err(KernelHeapError::AlreadyInitialized);
         }
 
-        if start & (KERNEL_HEAP_PAGE_SIZE - 1) != 0 {
+        if start.is_null() || !start.addr().is_multiple_of(KERNEL_HEAP_PAGE_SIZE) {
             self.state.store(HEAP_UNINITIALIZED, Ordering::Release);
             return Err(KernelHeapError::InvalidLayout);
         }
@@ -96,6 +100,7 @@ impl KernelHeapAllocator {
             return Err(KernelHeapError::InvalidLayout);
         }
         if start
+            .addr()
             .checked_add(total_pages * KERNEL_HEAP_PAGE_SIZE)
             .is_none()
         {
@@ -187,7 +192,7 @@ impl KernelHeapAllocator {
         }
 
         let _guard = self.lock()?;
-        let offset = self.offset_for_ptr(ptr as usize)?;
+        let offset = self.offset_for_ptr(ptr.addr())?;
         let page = offset / KERNEL_HEAP_PAGE_SIZE;
         let state = self.page_state[page].load(Ordering::Acquire);
         if state == PAGE_FREE {
@@ -195,7 +200,7 @@ impl KernelHeapAllocator {
             return Err(KernelHeapError::DoubleFree);
         }
         if state >= PAGE_SLAB_BASE {
-            self.deallocate_slab_locked(ptr as usize, offset, page, state, layout)
+            self.deallocate_slab_locked(offset, page, state, layout)
         } else {
             self.deallocate_pages_locked(offset, page, state, layout)
         }
@@ -270,7 +275,6 @@ impl KernelHeapAllocator {
 
     fn deallocate_slab_locked(
         &self,
-        ptr: usize,
         offset: usize,
         page: usize,
         state: usize,
@@ -286,7 +290,7 @@ impl KernelHeapAllocator {
         {
             return Err(KernelHeapError::InvalidFree);
         }
-        if self.free_list_contains(class, ptr)? {
+        if self.free_list_contains(class, offset)? {
             self.double_free_detected.fetch_add(1, Ordering::AcqRel);
             return Err(KernelHeapError::DoubleFree);
         }
@@ -296,9 +300,10 @@ impl KernelHeapAllocator {
             return Err(KernelHeapError::InvalidFree);
         }
 
-        zero_heap_bytes(ptr as *mut u8, block_size);
+        let ptr = self.ptr_for_offset(offset);
+        zero_heap_bytes(ptr, block_size);
         let head = self.free_heads[class].load(Ordering::Acquire);
-        write_free_next(ptr as *mut u8, head);
+        write_free_next(ptr, head);
         self.free_heads[class].store(encode_offset(offset), Ordering::Release);
         self.page_live_blocks[page].store(live_blocks - 1, Ordering::Release);
         self.record_free(block_size);
