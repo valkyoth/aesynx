@@ -10,10 +10,12 @@ FabricQueue QueueDirtyCancel CancelClearsDraft
 FabricQueue QueueStaleGeneration SlotIntegrity
 
 Revoke RevokeHealthy
+Revoke RevokeRecovery
 Revoke Revoke
 Revoke RevokeCachedProof NoLateStart action
 Revoke RevokeFreezeOnly StrongDrained
 Revoke RevokeTimeout TimeoutIsFailure
+Revoke RevokeEarlyReport ReportRequiresContainment
 Revoke RevokeForget StableDecision action
 # The stronger guarantee must not hold for a prospective return.
 Revoke RevokeProspective ProspectiveOverclaim action
@@ -22,6 +24,7 @@ EdgeCreate EdgeHealthy
 EdgeCreate EdgeCreate
 EdgeCreate EdgeSecondParent SingleParent
 EdgeCreate EdgeStaleCertificate NoOrphan
+EdgeCreate EdgeMissCascade NoOrphan
 EdgeCreate EdgeRecoverPermit CommitRequiresPermit action
 
 EdgeLifecycle EdgePromotion
@@ -30,6 +33,7 @@ EdgeLifecycle EdgeWiden NoAmplification
 EdgeLifecycle EdgeIgnoreFreeze NoEscape action
 EdgeLifecycle EdgeFollowOrigin IndependentRoot
 EdgeLifecycle EdgeSkipChild CompleteCascade
+EdgeLifecycle EdgeNoLocalFence FenceBeforeRetire action
 
 EdgeRecovery EdgeRecovery
 EdgeRecovery EdgeCleanup
@@ -49,3 +53,7 @@ ApStartup ApSnapshot BoundArrival
 ApStartup ApDescriptor BoundArrival
 ApStartup ApWritable Sealed
 ApStartup ApReplay CurrentRoute
+
+ApParallel ApParallel
+ApParallel ApGlobalGeneration Independent
+ApParallel ApIgnoreMembership NoStaleLaunch

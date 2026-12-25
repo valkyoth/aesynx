@@ -34,6 +34,13 @@ script verifies the TLA+ tools JAR against its pinned SHA-256 on every run,
 including cache hits. Review the upstream release and checksum together
 before updating the pin. Neither Java nor TLC ships in the kernel image.
 
+On a cache miss the default source is the upstream GitHub release. To use
+a reviewed copy, publish the identical JAR as `tla2tools-<sha256>.jar` at
+an HTTPS base URL. Set `AESYNX_TOOL_MIRROR` locally or as a public GitHub
+Actions repository variable. Use a URL without credentials. A configured
+mirror replaces the upstream source; download or checksum failure stops
+the run. No mirror is required for a normal build.
+
 Active and future release gates:
 
 - Release-profile kernel/image build check.

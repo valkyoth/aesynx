@@ -25,12 +25,11 @@ Init ==
     /\ root = {} /\ provenance = {}
     /\ target \in Nodes /\ todo = {} /\ retired = {} /\ revocation = "idle"
 
-\* A generation-stable snapshot freezes the affected path immediately,
-\* before any individual owner applies its retirement.
+\* The parent journal serializes promotion against admission of a revoke
+\* for this path. Admission closes promotion, not remote execution.
 Affected == IF attached THEN Descendants(target) ELSE Descendants(target) \ {"leaf"}
-Frozen == todo \cup retired
 ControlLive == approvals = Participants /\ Allowed(request) # {}
-ParentLive == "parent" \notin Frozen /\ "leaf" \notin Frozen
+ParentLive == revocation = "idle"
 
 \* Commit, detach and append provenance are a single logical transition.
 \* A fresh incarnation is not part of the old source's revocation scope.
@@ -60,39 +59,48 @@ ChangeOwner(before, after) ==
     /\ UNCHANGED <<request, approvals, decision, attached, root, provenance,
                    target, todo, retired, revocation>>
 
-\* Freeze closes local access even to dependencies not yet reached by
-\* the bounded traversal. The cursor starts at the selected ancestor.
-Freeze ==
+\* Only the parent owner can admit the request. Each owner's local fence
+\* and the corresponding retirement acknowledgement are later steps.
+RequestFreeze ==
     /\ revocation = "idle" /\ owner # "down"
-    /\ revocation' = "draining" /\ todo' = Affected
+    /\ revocation' = "requested" /\ todo' = Affected
     /\ UNCHANGED <<request, approvals, owner, decision, attached, root,
                    provenance, target, retired>>
 
 NextNode == IF "source" \in todo THEN "source"
             ELSE IF "parent" \in todo THEN "parent" ELSE "leaf"
+FenceNext ==
+    /\ revocation = "requested" /\ todo # {}
+    /\ revocation' = "fenced"
+    /\ UNCHANGED <<request, approvals, owner, decision, attached, root,
+                   provenance, target, todo, retired>>
+
 Retire ==
-    /\ revocation = "draining" /\ todo # {} /\ owner # "down"
+    /\ (revocation = "fenced" \/ (Fault = "noLocalFence" /\ revocation = "requested"))
+    /\ todo # {} /\ owner # "down"
+    /\ revocation' = "requested"
     /\ retired' = retired \cup {NextNode} /\ todo' = todo \ {NextNode}
     /\ root' = IF Fault = "followOrigin" /\ NextNode = "parent" THEN {} ELSE root
     /\ UNCHANGED <<request, approvals, owner, decision, attached, provenance,
-                   target, revocation>>
+                   target>>
 
 Finish ==
-    /\ revocation = "draining" /\ owner # "down"
+    /\ revocation = "requested" /\ owner # "down"
     /\ (todo = {} \/ Fault = "skipChild")
     /\ revocation' = "done"
     /\ UNCHANGED <<request, approvals, owner, decision, attached, root,
                    provenance, target, todo, retired>>
 
 Done == revocation = "done" /\ decision # "prepared" /\ owner # "down"
-Forward == Promote \/ Abort \/ Freeze \/ Retire \/ Finish
+Forward == Promote \/ Abort \/ RequestFreeze \/ FenceNext \/ Retire \/ Finish
            \/ ChangeOwner("down", "replacement")
 Next == Forward \/ ChangeOwner("original", "down")
         \/ (\E p \in Participants : Withdraw(p)) \/ (Done /\ UNCHANGED vars)
 Spec == Init /\ [][Next]_vars /\ WF_vars(Forward)
 
 \* Require an actual promotion followed by full source revocation.
-Reliable == Promote \/ (decision = "committed" /\ Freeze) \/ Retire \/ Finish
+Reliable == Promote \/ (decision = "committed" /\ RequestFreeze)
+            \/ FenceNext \/ Retire \/ Finish
 Healthy == Init /\ ControlLive /\ target = "source"
            /\ [][Reliable \/ (Done /\ UNCHANGED vars)]_vars /\ WF_vars(Reliable)
 
@@ -106,6 +114,7 @@ NoEscape == [][(decision # "committed" /\ decision' = "committed") =>
 ImmutableOrigin == [][provenance \subseteq provenance']_vars
 StableDecision == [][decision # "prepared" => decision' = decision]_vars
 CompleteCascade == revocation = "done" => (todo = {} /\ retired = Affected)
+FenceBeforeRetire == [][retired' # retired => revocation = "fenced"]_vars
 IndependentRoot == decision = "committed" => root # {}
 Terminates == <>Done
 Succeeds == <>(Done /\ root = Allowed(request) /\ retired = {"source", "parent"})

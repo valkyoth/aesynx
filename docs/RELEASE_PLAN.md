@@ -2445,7 +2445,8 @@ delegated_kind_rights   <= requested_kind_rights
   - reserve pending receiver slot;
   - send grant proposal with transaction ID;
   - receiver accepts or rejects;
-  - commit makes authority usable;
+  - commit fixes the journal decision; local activation requires a current
+    receiver-side authorization fence before authority becomes usable;
   - abort/timeout expires pending authority;
   - retries are idempotent.
 - Common bounded transaction journal record format shared by grants,
@@ -2752,6 +2753,11 @@ new_root_rights <= requested_rights
     parent-edge discoverability, owner incarnations, pinned policy identity,
     edge generation, the single v1 parent edge, and current parent
     revocation/freeze state;
+  - serialize admission of a parent-path revoke against promotion at the
+    parent journal. Fence publication at the child owner and acknowledge that
+    fence before reporting freeze completion. A remote live observation alone
+    cannot authorize publication. A child published while the fence is in
+    transit must be invalidated before its owner acknowledges;
   - if parent revocation linearizes between transaction commit and local child
     publication, the child enters `Revoking`,
     `QuarantinedAwaitingEvidence`, or a terminal resource-loss outcome and
@@ -3123,6 +3129,12 @@ Verification:
   pending slots expired or reclaimable.
 - Host tests prove a sender revoke between grant proposal and grant commit
   aborts the grant without receiver authority becoming usable.
+- v0.37.1 owns the commit-to-activation race for both copy and move grants.
+  Extend the grant model and Rust tests to delay certificate delivery, freeze
+  the receiver before activation, and replay the decision after restart.
+  A committed grant invalidated before activation stays committed but unusable:
+  no receiver handle, no inferred abort and no restoration of moved authority.
+  If activation wins, revocation must include the newly active receiver.
 - Model tests prove transactional grant has exactly one final outcome and no
   phantom authority after abort, timeout, duplicate message, or sender revoke.
 - Host/model tests prove move-grant escrow never produces two active owners and
@@ -4320,6 +4332,10 @@ Verification:
   reclamation that changes authority or mutability state by side effect.
 - Timeout tests prove dead participants cannot let stale authority remain
   silently usable.
+- Exercise late participant fencing and verified platform isolation after
+  timeout. Until all required execution paths are fenced, existing leases may
+  still initiate work. Do not report containment, infer drain or recycle
+  resources from timeout alone. Remain quarantined or halt without evidence.
 - Coordinator-death tests prove pending strong-revoke transactions recover,
   abort, or quarantine according to a bounded rule.
 - Tests prove quarantine of a dead participant is sufficient to complete strong
@@ -4449,6 +4465,10 @@ Deliverables:
   topology snapshot mismatch, and hotplug fencing before restart or hotplug can
   interact with authority-bearing queues.
 - Startup-attempt generation or boot incarnation for every AP launch attempt.
+- Distinguish the membership epoch (discovery, removal or hardware identity
+  change) from per-attempt generations and ordinary registry revisions.
+  Test overlapping AP starts in both arrival orders: staging or bringing one
+  AP online must not invalidate another AP's ticket in unchanged membership.
 - Every AP arrival carries the exact startup attempt generation; late arrivals
   after timeout or restart are quarantined and cannot satisfy a later attempt.
 - APIC-ID reuse and duplicate detection across discovery, startup, restart, and

@@ -15,6 +15,7 @@ vars == <<kind, owner, phase, fenced, acked, pending, started, effects,
 
 Running == owner # "down"
 Decided == phase \in {"commit", "quarantine"}
+Contained == phase = "quarantine" /\ fenced = Peers
 Drained(p) == /\ pending \cap Obligations(p) = {}
               /\ p \notin (started \ effects)
 
@@ -47,7 +48,7 @@ Complete(p) ==
                    timedOut, reported>>
 
 Freeze(p) ==
-    /\ phase = "freezing" /\ p \notin fenced
+    /\ phase \in {"freezing", "quarantine"} /\ p \notin fenced
     /\ fenced' = fenced \cup {p}
     /\ UNCHANGED <<kind, owner, phase, acked, pending, started, effects,
                    timedOut, reported>>
@@ -77,8 +78,8 @@ Commit ==
     /\ UNCHANGED <<kind, owner, fenced, acked, pending, started, effects,
                    timedOut, reported>>
 
-\* Quarantine aborts this attempt without thawing the object. A timed-out
-\* peer may still execute and its resources are NOT safe to recycle.
+\* Timeout records failure. A peer can still exercise an existing lease
+\* until a late local fence or verified hardware isolation closes it.
 Timeout(p) ==
     /\ Running /\ phase = "freezing" /\ p \notin acked
     /\ timedOut' = {p}
@@ -86,8 +87,17 @@ Timeout(p) ==
     /\ UNCHANGED <<kind, owner, fenced, acked, pending, started, effects,
                    reported>>
 
+\* The platform has actually stopped this peer (not just requested reset).
+\* It cannot acknowledge work on the peer's behalf or erase pending effects.
+Isolate(p) ==
+    /\ Running /\ phase = "quarantine" /\ p \notin fenced
+    /\ fenced' = fenced \cup {p}
+    /\ UNCHANGED <<kind, owner, phase, acked, pending, started, effects,
+                   timedOut, reported>>
+
 Report ==
     /\ Running /\ Decided /\ ~reported
+    /\ (phase = "commit" \/ Contained \/ Fault = "earlyReport")
     /\ reported' = TRUE
     /\ UNCHANGED <<kind, owner, phase, fenced, acked, pending, started,
                    effects, timedOut>>
@@ -113,21 +123,33 @@ Participant == \E p \in Peers :
 
 Forward == Prepare \/ Participant \/ Commit \/ Report \/ Recover
 HealthyNext == Forward \/ Crash \/ (reported /\ UNCHANGED vars)
-Next == HealthyNext \/ (\E p \in Peers : Timeout(p))
+Contain == \E p \in Peers : Isolate(p)
+Next == HealthyNext \/ (\E p \in Peers : Timeout(p)) \/ Contain
 
 \* All non-stuttering steps are bounded. With reliable participants, weak
-\* fairness of forward work suffices. Otherwise require only owner scheduling,
-\* failover and a timeout when a required acknowledgement remains missing.
+\* fairness of forward work suffices. Termination after timeout additionally
+\* assumes a platform capable of enforcing isolation if a peer never replies.
 Healthy == Init /\ [][HealthyNext]_vars /\ WF_vars(Forward)
 Spec == Init /\ [][Next]_vars /\ WF_vars(Prepare) /\ WF_vars(Recover)
              /\ WF_vars(Commit) /\ WF_vars(Report)
-             /\ WF_vars(\E p \in Peers : Timeout(p))
+             /\ WF_vars(\E p \in Peers : Timeout(p)) /\ WF_vars(Contain)
+
+\* Require both recovery paths after a timeout: a late peer fence and
+\* platform isolation of the other participant, in either order.
+RecoveryStep == Prepare \/ Timeout("cpu") \/ Report
+                \/ (phase = "quarantine" /\ (Freeze("cpu") \/ Isolate("device")))
+Recovery == Init /\ [][RecoveryStep \/ (reported /\ UNCHANGED vars)]_vars
+                 /\ WF_vars(RecoveryStep)
+Recovered == <>(reported /\ Contained /\ acked = {} /\ pending = AllWork)
 
 AllFenced == phase = "commit" => (fenced = Peers /\ acked = Peers)
 NoLateStart == [][phase = "commit" => started' = started]_vars
 StrongDrained == (phase = "commit" /\ kind = "strong") =>
                  (pending = {} /\ started = effects)
 TimeoutIsFailure == timedOut # {} => phase = "quarantine"
+ReportRequiresContainment == (reported /\ timedOut # {}) => Contained
+ContainedStops == [][Contained => started' = started]_vars
+TimeoutConverges == (phase = "quarantine") ~> Contained
 OrderedFlush == "mapping" \in pending => "tlb" \in pending
 SoundAck == \A p \in acked : p \in fenced /\ (kind = "prospective" \/ Drained(p))
 StableDecision == [][Decided => phase' = phase]_vars

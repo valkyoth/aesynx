@@ -48,7 +48,8 @@ reports that grant; it does not implement these transaction phases.
 
 Same-transaction redelivery is abstracted as stuttering. This does not check
 wire-level deduplication, competing transactions, post-commit revocation,
-loss of all witnesses, or the Rust implementation.
+loss of all witnesses, or the Rust implementation. The v0.37.1 grant
+milestone must close the commit-to-activation window before live use.
 
 ## Fabric queue
 
@@ -97,7 +98,7 @@ Neither an epoch bump nor a timeout counts as a participant acknowledgement.
 | `Begin`, `Complete` | Distinguish the authorization point from an irreversible side effect. Record the participant, lease and operation ID. |
 | `Discharge` | Record mapping teardown before serialized TLB completion, delegation invalidation, DMA drain, IPC resolution and pending grant cancellation. |
 | `Acknowledge`, `Commit` | The journal decision linearizes success only after both participants acknowledge. Prospective requires fences; strong additionally requires all obligations and accepted operations to drain. |
-| `Timeout`, `Report` | Record the missing participant and return failure in quarantine. No rollback, acknowledgement or permission to recycle resources is implied. |
+| `Timeout`, `Freeze`, `Isolate`, `Report` | Record failure, then collect late fences or verified execution isolation before reporting contained failure. No rollback, acknowledgement or permission to recycle resources is implied. |
 | `Crash`, `Recover` | Before return, a replacement can recover the surviving decision or resume preparation. Record the new owner incarnation and journal evidence. |
 
 The [healthy run](../models/protocols/RevokeHealthy.cfg) requires success
@@ -105,13 +106,20 @@ under weak fairness of forward work, including recovery. In the
 [timeout run](../models/protocols/Revoke.cfg), participants need not respond.
 Preparation, recovery, timeout while waiting, commit when ready and reporting
 must each eventually run if continuously enabled. One coordinator crash is
-allowed. These assumptions guarantee eventual resolution, not a time bound.
-Missing acknowledgements can end in quarantine even if a peer is still
-executing. Strong return guarantees apply only to **successful** revocation.
+allowed. Timeout alone is not containment: until fenced, an unreachable
+participant may still start work using an old lease. Containment stops new
+starts but does not erase accepted work or change failure to success.
+Termination assumes a platform can enforce isolation if late fences never
+arrive. Without that evidence the system must stay quarantined or halt,
+not return a containment claim. No time bound is proved.
+The [recovery run](../models/protocols/RevokeRecovery.cfg) requires one
+late fence and one platform isolation in either order, with all outstanding
+obligations preserved and no inferred acknowledgements.
 
 CI checks counterexamples for [a stale proof](../models/protocols/RevokeCachedProof.cfg),
 [freeze without drain](../models/protocols/RevokeFreezeOnly.cfg),
-[timeout treated as success](../models/protocols/RevokeTimeout.cfg) and
+[timeout treated as success](../models/protocols/RevokeTimeout.cfg),
+[report before containment](../models/protocols/RevokeEarlyReport.cfg) and
 [a forgotten decision](../models/protocols/RevokeForget.cfg). A separate
 [prospective witness](../models/protocols/RevokeProspective.cfg) requires
 an accepted operation to be able to finish after successful return. That
@@ -137,14 +145,18 @@ parent depths zero through two (maximum child depth two). Only a live single
 parent with room for another level can reserve anything. A parent-local
 audit placeholder and journal entry precede child and destination approvals.
 The commit consumes the original owner's permit and makes the outgoing
-edge discoverable. Local publication is a separate step, after certificate
-application, audit finalization and a fresh parent check.
+edge discoverable. Finalized evidence can arrive at the child before or after
+a separate freeze message. The child checks its own publication fence, not
+a supposedly atomic read of a remote parent's state.
 
 The [healthy run](../models/protocols/EdgeHealthy.cfg) requires publication.
 The [general run](../models/protocols/EdgeCreate.cfg) includes abort, parent
 freeze and one crash. A replacement can abort an undecided attempt or replay
-a surviving decision, never recreate the permit. A freeze between commit
-and publication produces `committedButRevoked`, not a usable handle.
+a surviving decision, never recreate the permit. A parent freeze request
+blocks new commits. If the child fence wins, even a delayed certificate
+produces `committedButRevoked`. If publication wins, the local fence removes
+usability without rewriting the historical outcome. The parent cannot
+report a completed freeze for a committed edge before that fence is installed.
 Both runs assume weak fairness of forward work or available recovery.
 Negative checks cover a second parent, a stale certificate and a replacement
 owner attempting a new commit.
@@ -153,8 +165,11 @@ owner attempting a new commit.
 
 [EdgeLifecycle](../models/protocols/EdgeLifecycle.tla) starts with a published
 chain of three objects. It races promotion of the leaf with withdrawal of
-approvals, one owner failure and revocation starting at any node. Freeze
-blocks the whole affected path before owners retire one node at a time.
+approvals, one owner failure and revocation starting at any node. The
+parent journal orders promotion against admission of a revoke for that
+path. Each affected owner then installs its own fence before retirement
+is acknowledged. This assumes a common ordering point for conflicting
+decisions, not simultaneous execution across all owners.
 Promotion is an atomic decision: retire the dependency, mint a fresh root
 with the intersection of requested, child and policy rights, and append an
 immutable origin record. Provenance cannot carry revocation to that root.
@@ -192,7 +207,7 @@ not new Rust APIs:
 | --- | --- |
 | `Prepare`, `Reserve`, `Commit` | Parent journal transaction, owner incarnations, reservation generations, audit placeholder and permit consumption. |
 | `ApplyCertificate`, `Publish` | Outgoing and inbound edge generation, parent epoch, child incarnation, pinned policy and publication result. |
-| `Promote`, `Freeze`, `Retire` | Parent lineage, child-side approval, destination table, old and new incarnations, resulting rights, provenance link and traversal cursor. |
+| `Promote`, `RequestFreeze`, `FenceNext`, `Retire` | Parent lineage, child-side approval, destination table, old and new incarnations, resulting rights, provenance link and traversal cursor. |
 | `RecoverEvidence`, `SealLoss`, `Reclaim` | Decision witness, participant fences, retired references, tombstone identity and outstanding backing obligations. |
 
 These checks abstract placement, identity and reservation evidence as fixed
@@ -230,6 +245,14 @@ field is a symbolic identifier, not a physical address. The model assumes
 publication and consumption ordering and an effective platform fence.
 It does not execute INIT/SIPI, validate CPU barriers, implement hotplug or
 enable live AP queues. Restart remains prohibited without v0.37.11 evidence.
+
+[ApParallel](../models/protocols/ApParallel.tla) exercises two overlapping
+launches in either arrival order. Both ticket holders eventually arrive.
+Staging and online transitions advance the registry revision, not the
+membership snapshot. The model rejects a stale membership snapshot but
+does not invalidate a sibling's launch on ordinary progress. Today's Rust
+code compares each ticket to its own staged epoch; independent membership
+tracking is a future requirement, not an implemented Rust mechanism.
 
 ## Release boundary
 

@@ -44,7 +44,8 @@ Publish ==
     /\ UNCHANGED <<profile, attempt, topology, ticket, arrival, incarnation,
                    retired, isolated, accepted, delayed, oldStamp>>
 
-\* An independent topology change can invalidate the launch snapshot.
+\* Only a membership change invalidates this snapshot. Concurrent launch
+\* revisions are deliberately separate; see ApParallel.
 ChangeTopology ==
     /\ state \in {"staged", "dispatched"} /\ ticket.snapshot = topology
     /\ topology' = topology + 1

@@ -59,6 +59,8 @@ jobs:
         run: scripts/checks.sh
 
       - name: Check protocol specifications
+        env:
+          AESYNX_TOOL_MIRROR: ${{ vars.AESYNX_TOOL_MIRROR }}
         run: scripts/check-protocols.sh
 
       - name: Generate SBOM

@@ -14,7 +14,12 @@ trap 'rm -rf "$work"' EXIT
 if [ -f "$jar" ]; then
     cp "$jar" "$work/tlc.jar"
 else
-    curl -fsSL "https://github.com/tlaplus/tlaplus/releases/download/v$version/tla2tools.jar" -o "$work/tlc.jar"
+    case "${AESYNX_TOOL_MIRROR:-}" in
+        '') url="https://github.com/tlaplus/tlaplus/releases/download/v$version/tla2tools.jar" ;;
+        https://?*) url="${AESYNX_TOOL_MIRROR%/}/tla2tools-$sha256.jar" ;;
+        *) echo "protocols: AESYNX_TOOL_MIRROR must use HTTPS" >&2; exit 2 ;;
+    esac
+    curl -fsSL --proto '=https' --proto-redir '=https' "$url" -o "$work/tlc.jar"
 fi
 printf '%s  %s\n' "$sha256" "$work/tlc.jar" | sha256sum -c -
 if [ ! -f "$jar" ]; then
