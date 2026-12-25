@@ -124,7 +124,83 @@ an intact journal, a fenced predecessor and authentic acknowledgements.
 Duplicate decisions stutter. It does not prove wire replay handling, selective
 lineage semantics, real TLB or DMA completion, or safe physical reclamation.
 
+## Derived objects
+
+These are three separate finite checks, not a proof of their composition.
+They follow a single-parent dependency, not a graph with shared children.
+
+### Creation and publication
+
+[EdgeCreate](../models/protocols/EdgeCreate.tla) considers a fresh child,
+one or two proposed parents, live or unavailable parent authority, and
+parent depths zero through two (maximum child depth two). Only a live single
+parent with room for another level can reserve anything. A parent-local
+audit placeholder and journal entry precede child and destination approvals.
+The commit consumes the original owner's permit and makes the outgoing
+edge discoverable. Local publication is a separate step, after certificate
+application, audit finalization and a fresh parent check.
+
+The [healthy run](../models/protocols/EdgeHealthy.cfg) requires publication.
+The [general run](../models/protocols/EdgeCreate.cfg) includes abort, parent
+freeze and one crash. A replacement can abort an undecided attempt or replay
+a surviving decision, never recreate the permit. A freeze between commit
+and publication produces `committedButRevoked`, not a usable handle.
+Both runs assume weak fairness of forward work or available recovery.
+Negative checks cover a second parent, a stale certificate and a replacement
+owner attempting a new commit.
+
+### Promotion and cascade
+
+[EdgeLifecycle](../models/protocols/EdgeLifecycle.tla) starts with a published
+chain of three objects. It races promotion of the leaf with withdrawal of
+approvals, one owner failure and revocation starting at any node. Freeze
+blocks the whole affected path before owners retire one node at a time.
+Promotion is an atomic decision: retire the dependency, mint a fresh root
+with the intersection of requested, child and policy rights, and append an
+immutable origin record. Provenance cannot carry revocation to that root.
+
+The [promotion run](../models/protocols/EdgePromotion.cfg) forces successful
+detachment followed by revocation of the original source. Both it and the
+[general run](../models/protocols/EdgeLifecycle.cfg) assume weak fairness
+of enabled progress, including replacement after a crash. Negative checks
+cover widened rights, promotion during a freeze, treating provenance as
+authority and finishing before every affected node retires.
+
+### Missing evidence
+
+[EdgeRecovery](../models/protocols/EdgeRecovery.tla) starts in quarantine
+before publication. Historical journal truth is distinct from available
+evidence. A verified decision can resume processing before destructive
+fencing. Otherwise, terminal `ResourceLost` requires all three roles fenced,
+candidate references retired and a replay tombstone installed. It does not
+rewrite the journal. Physical reclamation additionally requires draining
+pins, mappings, TLB obligations and DMA. The tombstone survives reclamation.
+
+The [general run](../models/protocols/EdgeRecovery.cfg) assumes no fairness:
+quarantine can persist. The [cleanup run](../models/protocols/EdgeCleanup.cfg)
+assumes available fences, drain evidence and weakly fair cleanup, including
+delivery of one delayed record. Negative checks cover timeout alone being
+treated as loss, delayed replay acceptance and premature backing reuse.
+
+### Derived-object refinement boundary
+
+The current [ObjectRegistry](../crates/aesynx-object/src/registry.rs)
+creates and resolves objects locally. These are future trace requirements,
+not new Rust APIs:
+
+| Model actions | Required Rust trace for later conformance |
+| --- | --- |
+| `Prepare`, `Reserve`, `Commit` | Parent journal transaction, owner incarnations, reservation generations, audit placeholder and permit consumption. |
+| `ApplyCertificate`, `Publish` | Outgoing and inbound edge generation, parent epoch, child incarnation, pinned policy and publication result. |
+| `Promote`, `Freeze`, `Retire` | Parent lineage, child-side approval, destination table, old and new incarnations, resulting rights, provenance link and traversal cursor. |
+| `RecoverEvidence`, `SealLoss`, `Reclaim` | Decision witness, participant fences, retired references, tombstone identity and outstanding backing obligations. |
+
+These checks abstract placement, identity and reservation evidence as fixed
+roles or approvals. The detailed v0.37.1 requirements for canonical manifests,
+capacity accounting, placement, contention, audit storage and wire replay
+still need separate evidence. No multi-parent publication is supported.
+
 ## Remaining work
 
-Derived-edge and AP-fencing models and release-note enforcement remain outstanding.
+The AP-fencing model and release-note enforcement remain outstanding.
 Rust trace refinement is a separate v0.37.12 gate.

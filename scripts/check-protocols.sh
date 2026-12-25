@@ -61,3 +61,22 @@ expect_violation Revoke RevokeTimeout TimeoutIsFailure
 expect_violation Revoke RevokeForget StableDecision action
 # The stronger guarantee must not hold for a prospective return.
 expect_violation Revoke RevokeProspective ProspectiveOverclaim action
+
+check EdgeCreate EdgeHealthy
+check EdgeCreate EdgeCreate
+expect_violation EdgeCreate EdgeSecondParent SingleParent
+expect_violation EdgeCreate EdgeStaleCertificate NoOrphan
+expect_violation EdgeCreate EdgeRecoverPermit CommitRequiresPermit action
+
+check EdgeLifecycle EdgePromotion
+check EdgeLifecycle EdgeLifecycle
+expect_violation EdgeLifecycle EdgeWiden NoAmplification
+expect_violation EdgeLifecycle EdgeIgnoreFreeze NoEscape action
+expect_violation EdgeLifecycle EdgeFollowOrigin IndependentRoot
+expect_violation EdgeLifecycle EdgeSkipChild CompleteCascade
+
+check EdgeRecovery EdgeRecovery
+check EdgeRecovery EdgeCleanup
+expect_violation EdgeRecovery EdgeTimeoutLoss LossRequiresFences
+expect_violation EdgeRecovery EdgeReplay NoReplay
+expect_violation EdgeRecovery EdgeEarlyReuse SafeReuse

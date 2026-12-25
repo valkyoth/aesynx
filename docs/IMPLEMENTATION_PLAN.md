@@ -2345,7 +2345,7 @@ Kernel QEMU tests:
 - Shell smoke.
 - Driver smoke.
 
-Host-only TLA+ checks for [grants, queues and revocation](protocol-models.md)
+Host-only TLA+ checks for [grants, queues, revocation and derived objects](protocol-models.md)
 run separately from the Rust workspace with `scripts/check-protocols.sh`.
 
 Further model checking/fuzzing:
