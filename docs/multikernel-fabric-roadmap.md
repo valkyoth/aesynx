@@ -65,18 +65,30 @@ claim.
 Follow the [release sequence](RELEASE_PLAN.md#execution-order). These are
 different demonstrations, not interchangeable ways of reporting "online":
 
-- v0.37.0.13 proves four processors arrived. v0.37.7.3 and v0.37.7.4
-  establish private mappings and independent local dispatch. An AP must
-  make progress with the bootstrap dispatcher idle.
-- v0.37.8 tests concurrent transfer on pinned pages. v0.37.11.1 connects
+- v0.37.0.13 proves four processors arrived. v0.37.0.14-17 establish local
+  interrupts, emergency entry, stop and stack budgets. A CPU may be
+  quarantined but still executing. Only confirmed stop evidence rules
+  out continued execution; neither outcome proves resource drain.
+- v0.37.7.3 and v0.37.7.4 establish private mappings and independent local
+  dispatch. An AP must make progress with the bootstrap dispatcher idle.
+  v0.37.7.5-6 check component trust and queue storage before live transport.
+- v0.37.8 tests concurrent transfer on pinned pages. v0.37.9 through
+  v0.37.9.5 separate prospective denial from strong completion. v0.37.11.1 connects
   grants, revoke, remote free and actual page retirement. A full normal
   queue cannot consume control reserves. No timeout transfers ownership.
+- v0.37.11.2 classifies the obligations of a lost CPU. v0.37.12 compares
+  implementations with models and v0.37.12.1 exercises live failure paths.
+  Fixed membership does not authorize restart or reuse of a CPU identity.
 - v0.48.1 replaces bootstrap coordination with per-core userspace monitors.
   v0.48.2 introduces scoped discovery. v0.48.3 exercises service handoff,
   monitor loss and recovery on real endpoints. Keep decision witnesses
   separate from a replaceable coordinator. When evidence is incomplete,
   preserve unrelated local service and deny the dependent operation.
-- v0.62.0 repeats this from the shell. Report the participating cores,
+- v0.48.3.1 checks incorrect monitor decisions against local evidence.
+  v0.48.5-7 add independent audit collection, controlled drain of an online
+  CPU and comparison of initial grants with a system authority manifest.
+- v0.62.0 repeats this from the shell on four vCPUs as a required v1.0.0
+  demonstration. Report the participating cores,
   component boundaries and outcomes, not just successful boot. Keep
   software replacement distinct from CPU reset and device isolation.
 

@@ -14,7 +14,8 @@ driver, SDK, package, and app repositories are split out. Until the driver ABI
 is stable, QEMU and virtio drivers may live in-tree under `drivers/` as
 ABI-shaping packages, but not as permanent kernel internals.
 
-Primary 1.0 target: QEMU-hosted research OS, not a daily-driver desktop OS.
+Primary 1.0 target: a standalone multikernel running on four x86_64 QEMU
+vCPUs, not a daily-driver desktop OS.
 
 This document turns [initial-idea.md](initial-idea.md) and the follow-up design discussion into an implementation plan. It is intentionally concrete. The goal is to build a serious Rust operating-system project without pretending that a general-purpose Linux/Windows replacement can appear early.
 
@@ -30,8 +31,8 @@ The 1.0 target is a working QEMU version with:
   capability-scoped mappings, revocation, secret memory, DMA isolation, and
   snapshot-aware state. See [Memory Model Roadmap](memory-model-roadmap.md).
 - Software capabilities as the core authority model.
-- Per-core ownership and message-passing design, even before full multicore
-  bring-up.
+- Four independently dispatching QEMU vCPUs with live messages, grants,
+  strong revocation and userspace monitor recovery.
 - Native service queues instead of Unix syscalls.
 - Native init, shell, runtime, and command utilities.
 - A native OS world service that records kernel-stamped and service-stamped
@@ -229,6 +230,14 @@ Core rules:
   admits them.
 - Cryptographic migration is a generation transition with audit evidence, not
   in-place mutation of old objects.
+
+Sequence the consumers: v0.37.0.8-9 own erasure, seeding and the generator.
+v0.37.0.18 supplies a reviewed, domain-separated hash interface before
+reservation plans rely on canonical digests. v0.45.4 adds restricted secret
+storage before user entry. v0.46.7 supplies a bounded signature verifier and
+role policy for the sealed index, loader and model service. A signed object
+identifies approved bytes for a role; it does not mint a capability or
+authenticate the boot chain.
 
 Quantum processors are future accelerators, not the main post-quantum design
 problem. If such hardware appears, Aesynx should support it through isolated
@@ -684,18 +693,16 @@ Later format with epochs:
 
 ### 6.4 Panic Handler
 
-The panic handler should print:
+Emit a bounded, escaped reason, source basename and position, core, phase
+and interrupt state where safe. Report fault class and redacted register
+metadata, not raw pointers, page-table roots or arbitrary telemetry.
 
-- Panic message.
-- File, line, column.
-- Core ID.
-- Current boot phase.
-- Interrupts enabled.
-- Stack pointer.
-- Frame pointer if available.
-- CR3 or active address-space ID.
-- Faulting address for page faults.
-- Last N telemetry events if buffer exists.
+A local halt masks ordinary interrupts only. v0.37.0.15-17 add private
+emergency entry, an attempt-bound peer stop and measured stack budgets.
+After a shared failure, one reporter records confirmed stops separately
+from unknown CPUs; no waiting on normal locks, allocation or the fabric.
+A versioned crash record contains event classes and a completion check,
+not addresses, user payloads, keys or capability identifiers.
 
 Definition of done:
 
@@ -1151,7 +1158,9 @@ never authorize an unsafe downcast.
 - v0.37.1 through v0.37.1.7 separate grant preparation, decision, activation
   and retirement. Include outstanding old incarnations, even after an edge
   detaches. Preserve the journal across coordinator replacement within a boot.
-- v0.37.9 separates prospective denial, strong completion and reuse. Record
+- v0.37.9 through v0.37.9.5 separate prospective denial, selective scope,
+  pin retirement, translation invalidation, operation drain and recovery.
+  Distinguish strong completion from permission to reuse a frame. Record
   participant evidence against the exact transaction. A timeout is not a
   fence. Return the original failure on retry even if containment improves.
 - v0.37.10 and v0.37.11.1 exercise real translation retirement and cross-core
@@ -1496,6 +1505,11 @@ v4:
 
 - Fixed-point AI policy advisory model.
 
+v0.46.3.1 turns the non-AI policy into the placement baseline. Each owner
+admits CPU budgets only after reserving control work. Compare load, locality,
+affinity and migration costs with bounded inputs and hysteresis. v0.61.0 and
+v0.61.2 must still work when advice is absent, stale or refused.
+
 ### 11.3 Preemption
 
 Preemption comes after:
@@ -1513,7 +1527,10 @@ The [implementation sequence before v0.37.1](RELEASE_PLAN.md#closing-the-publish
 finishes the bootstrap requirements in dependency order. A modeled four-core
 topology is not proof of AP execution. First verify owned memory, firmware
 inventory and per-core resources; then demonstrate one real AP and finally
-four processors. Keep ordinary IPC sequential until the later fabric work.
+four processors. Before leaving bootstrap, v0.37.0.14-17 demonstrate
+targeted interrupts, local timers, emergency entry, stop and stack bounds.
+v0.37.0.18 closes the protocol hash prerequisite. Keep ordinary IPC
+sequential until the later fabric work.
 
 Aesynx should treat "SMP" as a hardware bring-up mechanism, not as the final
 kernel architecture. On x86_64, additional cores are started through SMP/APIC
@@ -1572,23 +1589,27 @@ Core roles should start simple and become more explicit over time:
 
 ### 12.2 1.0 Multicore Scope
 
-Target a four-vCPU multikernel demonstration. Keep the one-vCPU path as
-the minimum QEMU profile and a deterministic comparison. It cannot establish
-any cross-core claim. The [release sequence](RELEASE_PLAN.md#execution-order)
-distinguishes four levels of evidence:
+Require a four-vCPU multikernel demonstration. A one-vCPU run remains a
+diagnostic baseline, not a substitute. The [release sequence](RELEASE_PLAN.md#execution-order)
+distinguishes these levels of evidence:
 
-1. **Arrival (v0.37.0.12-13).** Each AP reports its own setup then parks.
-   No inference about scheduling or concurrent IPC.
+1. **Arrival and control (v0.37.0.12-17).** Each AP reports setup and
+   parks. Test wake and terminal stop independently of the scheduler.
+   A timeout or quarantine is not proof that execution ended.
 2. **Local execution (v0.37.7.1-4).** Bind core identities, private roots,
    heaps, queues and timers. A released AP can run and idle without BSP
    dispatch. Preallocate the bootstrap control path.
-3. **Live cooperation (v0.37.8 through v0.37.11.1).** Run a real concurrent
-   ping/pong, then transfer, fence and retire resources across owners.
-   Independent work does not require a global allocator or registry lock.
-4. **Service recovery (v0.48.1-3 and v0.62.0).** Show userspace monitors
-   coordinate without owning local enforcement. Stop one, observe unrelated
-   progress, refuse uncertain operations, rebind only after recovery.
-   This does not claim processor reset, live hotplug or hardware isolation.
+3. **Live cooperation (v0.37.7.5 through v0.37.11.1).** Specify trust and
+   check queue storage before live ping/pong. Transfer authority, strongly
+   revoke a mapping and retire resources without a global allocator lock.
+4. **CPU loss (v0.37.11.2 through v0.37.12.1).** Compare recovered owners,
+   retained charges and pending operations with the model. Distinguish
+   loss of a replaceable owner from a fatal failure. Test live fault cases
+   separately from model refinement. No claim of restart or hotplug.
+5. **Service recovery (v0.48.1-7 and v0.62.0).** Userspace monitors coordinate
+   without owning enforcement. Check inconsistent replies, service loss,
+   independent progress and controlled drain. Exercise the same rules
+   from the shell and reconcile the initial grant graph and audit gaps.
 
 ### 12.3 Mature Fabric Requirements
 
@@ -1753,6 +1774,10 @@ Requirements:
   and error codes are defined in `aesynx-abi`.
 - Capability handles are interpreted only in the caller's current capability
   table and domain incarnation.
+- v0.46.4.1-2 add scoped derivation, accepted transfer, drop and bounded
+  revocation with queryable results, plus notification rights, timer quotas
+  and cancellable multi-source waits. The runtime preserves handle ownership
+  on failure. A wake is a prompt to recheck state, not permission to act.
 - True syscalls stay narrow. Rich policy flows through endpoint RPC backed by
   capabilities rather than POSIX-like ambient process state.
 - Blocking calls use an explicit transaction state so interruption/retry cannot
@@ -1837,6 +1862,12 @@ Longer-term `aesh` design:
 ### 14.5 Executable Format
 
 Start with statically linked ELF wrapped in Aesynx executable objects.
+v0.47.2 through v0.47.2.3 separate canonical plan validation, confined ELF
+interpretation, sealed instances and shared text, then randomized placement.
+Stage fixtures before spawn. The initial sealed index avoids requiring a
+running loader to launch init; v0.48.3 exercises the live loader service.
+v0.47.4.1 reserves memory for pressure, revocation and teardown before
+supervision relies on it.
 
 Executable object:
 
@@ -2012,8 +2043,8 @@ Failure states:
 
 1. UART 16550.
 2. Framebuffer from bootloader.
-3. Interrupt controller.
-4. Timer.
+3. Bootstrap interrupt controller, then local APIC and selected I/O routes.
+4. PIT for early smoke, per-CPU one-shot timers for independent dispatch.
 5. Q35 PCI discovery, MMIO and directed IRQ ownership.
 6. DMA pins, drain, reset and the common Virtio PCI transport (v0.41.2-3).
 7. Virtio RNG (not an early-boot dependency), then read-only block.
@@ -2131,6 +2162,12 @@ It means:
 10. A model can be rejected by signature, hash, schema, or safety policy.
 
 ### 17.2 Telemetry Schema
+
+The v0.48.5 userspace collector drains per-CPU streams before the world
+service and AI consumers exist. Keep audit reservations independent from
+lossy telemetry. Preserve local ordering, explicit gaps and unconfirmed
+tails. Checkpoints do not establish completeness beyond the last trusted
+observation. Keep aggregation and chain verification out of ring 0.
 
 Core telemetry:
 
@@ -2416,8 +2453,8 @@ and documentation milestones need no invented boot evidence. Examples:
 ## 20. 1.0 Definition
 
 Aesynx 1.0 targets QEMU. The [release definition](RELEASE_PLAN.md#v100---qemu-research-os-release)
-owns the precise deliverables; the summary below distinguishes the baseline
-from the live multicore demonstration.
+owns the precise deliverables. The four-vCPU demonstration is part of the
+minimum, not an optional optimization.
 
 Minimum 1.0:
 
@@ -2432,6 +2469,10 @@ Minimum 1.0:
 - Has a working software capability table.
 - Has a local object registry.
 - Has service queues.
+- Demonstrates independent local dispatch, concurrent IPC wakeups, grants,
+  strong revocation, monitor recovery, cross-core stop and recorded CPU
+  loss outcomes on four vCPUs (section 12.2).
+- Reconciles the initial system authority manifest and exposes audit gaps.
 - Runs at least one user-mode native process.
 - Starts native init.
 - Starts native shell.
@@ -2446,8 +2487,6 @@ Minimum 1.0:
 
 Preferred 1.0:
 
-- Four-core QEMU demonstration with independent dispatch, live grants,
-  user-domain monitors and recovery (section 12.2).
 - Virtio block.
 - Virtio network.
 - Virtio RNG.
@@ -2464,6 +2503,8 @@ Explicitly not required for 1.0:
 - Accelerated graphics or physical GPU drivers.
 - Wi-Fi/Bluetooth/audio.
 - Real hardware support.
-- Production security certification.
+- Verified boot or protection from malicious firmware, devices or QEMU host.
+- Production security certification. A named profile and independent
+  assessment belong to v2.1, not the QEMU release.
 - Full formal verification.
 - Online AI learning.

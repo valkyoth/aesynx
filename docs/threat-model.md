@@ -32,6 +32,25 @@ Primary trust boundaries:
 - Telemetry collection to AI-assisted policy engine.
 - Repository source to release artifact.
 
+### QEMU Trust Assumptions
+
+The v1.0.0 target trusts the host, QEMU, emulated devices, firmware,
+boot producer and privileged CPU drivers. Private roots and per-CPU
+ownership reduce accidental interference; they do not contain arbitrary
+ring-0 execution. A verified index authenticates components relative to
+the configured key policy. It cannot authenticate a replaceable kernel
+that supplies that policy. Verified boot is a separate post-1.0 track.
+
+The following are planned boundaries, not claims about the current kernel:
+
+| Failure or untrusted input | Required response | First evidence |
+| --- | --- | --- |
+| Missing CPU or delayed stop reply | Withdraw admission. Keep unknown execution, confirmed stop and drained obligations distinct. Preserve charges until each reuse condition holds. | v0.37.0.16, v0.37.9.5, v0.37.11.2 |
+| Incorrect coordination, journal, directory or quota report | Check participant-issued evidence, current incarnation and local rights. Name facts that still require trusted witnesses. Deny dependent work when evidence is missing. | v0.37.7.5 model, v0.48.3.1 services |
+| Loader or application requests more than its grant | Independently validate the sealed plan, accepted transfer slots, scoped rights and budgets. Never grant from a signature alone. | v0.46.4.1, v0.47.2 family, v0.51.3 |
+| Lost, slow or inconsistent audit collector | Preserve reserved evidence at the owner. Deny expansion without required evidence, permit authority reduction and expose gaps or unconfirmed tails. | v0.37.0.3, v0.48.5 |
+| Unexpected initial authority | Compare per-owner reports with the declared initial graph. Do not equate that checkpoint with continuous control of all information flows. | v0.48.7, v0.62.0 |
+
 ## Attacker Model
 
 Aesynx assumes attackers may:
@@ -78,6 +97,8 @@ Before the QEMU 1.0 release, Aesynx does not promise:
 - Full formal verification.
 - Complete side-channel resistance.
 - Broad third-party driver support.
+- High-assurance or military suitability. A later assessment in v2.1
+  applies only to its named machine, firmware, configuration and workload.
 
 ## Required Evidence
 

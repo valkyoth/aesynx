@@ -39,10 +39,11 @@ Aesynx is also explicitly not planned as one huge OS binary: components should
 remain separately identified, signed, versioned, updateable, and
 rollback-capable.
 
-The first major milestone is a serious x86_64 QEMU release with a coherent
-security model, clear non-claims, and release gates that block tagging until
-checks and pentest evidence are complete. The project is early, but the direction
-is intentionally standalone.
+For 1.0, Aesynx must demonstrate a working multikernel on four x86_64 QEMU
+vCPUs. Each CPU must schedule independently. A shell request must cross
+cores, share a buffer by capability and revoke access. The demo must also
+show service recovery and account for a lost CPU. A single-CPU boot remains
+a useful baseline, but cannot demonstrate those properties.
 
 Aesynx is licensed under the European Union Public Licence 1.2.
 
@@ -53,8 +54,8 @@ scheduling and telemetry behavior identified in the
 [review of 49 released versions](docs/release-retrospective.md).
 Only the bootstrap processor executes Aesynx today. The
 [remaining work before v0.37.1](docs/RELEASE_PLAN.md#closing-the-published-release-gaps)
-includes allocator-backed page tables, firmware discovery, entropy and real
-secondary processor startup.
+includes allocator-backed page tables, firmware discovery, entropy, real
+secondary processor startup, interrupt delivery and cross-core stop.
 
 Current boot path:
 
@@ -255,8 +256,9 @@ Fuzz and property gates:
 | Area | Status | Target |
 | --- | --- | --- |
 | Local evidence | Planned | Compare fallback dispatch traces and audit registry epoch changes in `v0.37.0.3`. |
-| Physical memory and CPU startup | Planned | Owned table frames, actual firmware inventory, seed and generator policy, per-core protections, then one AP and four executing CPU roles. |
-| Capability services | Planned | After `v0.37.0.13`: authenticated identities, endpoint rights and transactional grant publication. |
+| Physical memory and CPU startup | Planned | Owned table frames, firmware inventory, seed and generator policy, per-core protections, then one AP and four verified CPU arrivals. |
+| CPU control and protocol foundations | Planned | `v0.37.0.14` through `v0.37.0.18`: local timers and IPIs, emergency entry, peer stop, stack budgets and a reviewed hash interface. |
+| Capability services | Planned | From `v0.37.1`: authenticated identities, endpoint rights and transactional grant publication. |
 | Native userspace | Planned | `aesh`, structured pipelines, WASM components, and capability-scoped command execution. |
 | OS world service | Planned | Signed/versioned facts, branchable worlds, policy-aware queries, context packs, and AI-safe explanations over deterministic OS evidence. |
 | Package manager | Planned | `aepkg`/`aepkgd` roadmap for search, install, update, rollback, repair, and future store UI. |

@@ -117,22 +117,27 @@ an existing green suite as evidence for a case it does not yet exercise.
 
 | Milestones | What becomes possible | What still has to wait |
 | --- | --- | --- |
-| v0.37.0.2 through v0.37.0.13 | Boot-owned frames, firmware inventory, local protection and four verified arrivals | APs park; no concurrent queue claim |
+| v0.37.0.2 through v0.37.0.18 | Boot-owned frames, firmware inventory, local protection, four verified arrivals, local interrupts, cross-core stop and a reviewed hash | APs park; no concurrent queue claim |
 | v0.37.1 through v0.37.1.7 | Local authority, journal, grants, endpoints and derived lifetimes | No remote activation by delivering an integer |
 | v0.37.2 through v0.37.7 | Shared-object, wire, clock, agreement, routing and failure contracts | Model peers, not an in-kernel distributed service |
-| v0.37.7.1 through v0.37.8.1 | Private CPU state, independent dispatch, concurrent pinned links | No live delegation or page recycling |
-| v0.37.9 through v0.37.12 | Fences, real invalidation, incarnation checks and live ownership transfer | No implicit CPU restart or untrusted DMA |
+| v0.37.7.1 through v0.37.8.1 | Private CPU state, independent dispatch, a compromise model, concurrent pinned links | No live delegation or page recycling |
+| v0.37.9 through v0.37.12.1 | Fences, real invalidation, incarnation checks, live ownership transfer and recovery from a lost CPU | No implicit CPU restart or untrusted DMA |
 | v0.38.0 through v0.44.3 | Trusted QEMU devices, after interrupt, DMA and transport ownership | No direct third-party hardware control |
-| v0.44.4 through v0.46.6 | Protected return, single-task domains, preemption, migration and ABI | No general program launch yet |
-| v0.47.0 through v0.48.4 | Runtime, boot index, loader, spawn, teardown, init, monitors and reboot | No dependence on a running shell or persistent store |
+| v0.44.4 through v0.46.7 | Protected return, single-task domains, secret memory, preemption, placement, ABI and signature checks | No general program launch yet |
+| v0.47.0 through v0.48.7 | Runtime, boot index, loader, spawn, teardown, init, monitors, reboot, audit, core drain and an authority manifest | No dependence on a running shell or persistent store |
 | v0.49.0 through v0.55.0 | Shell, commands, pipelines, task sharing and RAM objects | No dependency on disk or package installation |
 | v0.56.0 through v0.61.2 | Confined extensions, observability and asynchronous advisory services | No model or rich query in the privileged path |
 | v0.62.0 through v1.0.0 | Integrated QEMU evidence, stabilization and release | No production or physical-platform claim |
 
-v0.37.13 and v0.37.14 are parallel, feature-specific tracks off v0.37.12.
+v0.37.13 and v0.37.14 are parallel, feature-specific tracks off v0.37.12.1.
 The QEMU baseline can continue with fixed CPU membership and untagged TLBs.
 Leave a deferred feature disabled. Distinguish a service restart, a monitor
 replacement and a physical CPU restart in both implementation and tests.
+
+The four-vCPU scenario in v0.62.0 is a **required v1.0.0 deliverable**.
+A single-vCPU boot is a useful baseline, not a substitute. Development
+profiles use at most 12 vCPUs on the local host. Report the actual counts,
+accelerator and features tested; do not infer support for larger machines.
 
 ## Phase 0: Project Foundation
 
@@ -2309,7 +2314,7 @@ Exit criteria:
 ### Closing The Published Release Gaps
 
 The [retrospective](release-retrospective.md) distinguishes a missed
-deliverable from a later design goal. Complete v0.37.0.2 through v0.37.0.13 in
+deliverable from a later design goal. Complete v0.37.0.2 through v0.37.0.18 in
 order **before starting v0.37.1**. Only v0.37.0.2 is a candidate. The rest are
 planned, not implemented or released. Keep the existing per-version review,
 CI and tag process. The verification below describes how to demonstrate each
@@ -2323,7 +2328,9 @@ change during development; it does not add jobs or steps to the release gate.
 | Untagged v0.35.4.1 | v0.37.0.6, v0.37.0.7 | Host normalization, then actual boot-owned hardware inventory |
 | v0.18.1, untagged v0.18.2 and v0.35.4 | v0.37.0.8, v0.37.0.9 | Hardware sampling, source policy, tested generator and explicit readiness |
 | v0.5, v0.16.3, v0.33.1 and v0.35.4 | v0.37.0.10 | Static image evidence, strict profiles, real interrupt state and descriptor rules |
-| v0.34 through v0.35.5 | v0.37.0.11 through v0.37.0.13 | Private resources, one real AP, then four executing CPU roles and failure handling |
+| v0.34 through v0.35.5 | v0.37.0.11 through v0.37.0.13 | Private resources, one real AP, four verified arrivals and failure handling |
+| New integration work after v0.37.0.13 | v0.37.0.14 through v0.37.0.17 | Local interrupts on every CPU, non-maskable events, stopping other CPUs and measured stacks |
+| New prerequisite | v0.37.0.18 | A reviewed hash and constant-time comparison before v0.37.1 protocols name them |
 
 The two untagged sections retain their full requirements for reference.
 Deliver them under the forward numbers here, not as retroactive tags. If a
@@ -2508,7 +2515,8 @@ Deliverables:
   Bound table counts, total copied bytes and MADT records. Unknown skippable
   records must advance by a checked length.
 - Normalize enabled and disabled local APIC/x2APIC entries, BSP identity,
-  local NMI, interrupt overrides and APIC-base decisions. Reject missing,
+  local NMI, I/O APIC identifiers, MMIO bases, global interrupt bases,
+  interrupt overrides and APIC-base decisions. Reject missing,
   duplicate or conflicting identities. Keep hardware IDs distinct from dense
   Aesynx core indices and support sparse hardware IDs.
 - Validate SRAT/SLIT consistency before accepting any locality hint; otherwise
@@ -2699,6 +2707,15 @@ Deliverables:
 - Allocate distinct, owned local records, GDT, TSS, IDT, activation storage,
   normal stacks and double-fault IST stacks. Preserve the 32 KiB AP entry
   minimum, bounded platform windows, disjoint backing and unmapped guards.
+- Before addressing CPU-local data through FS or GS, replace the early
+  zero-only MSR helper with an ordered install/restore boundary. Do not
+  use `nomem` across a change of base that changes memory interpretation.
+  Verify compiler ordering, distinct per-core sentinels and the exception
+  path while the base is changing. Revisit user TLS in v0.44.5.1 and v0.45.3.
+- Before any AP executes, provide a minimal fatal-entry path with a private
+  emergency stack and bounded record. No shared logging or resumption on an
+  unknown event. Until v0.37.0.16, abandon a failed multi-CPU run and reset
+  the guest externally; a local halt cannot establish system quiescence.
 - Replace the bootstrap heap's shared mutable static backing with an explicit
   single-owner boundary. Keep AP startup allocation-free and unable to enter
   the BSP allocator, scheduler, telemetry writer or registry. Shared service
@@ -2737,8 +2754,12 @@ fallback without allowing it to count as a successful AP run.
 Deliverables:
 
 - Add a narrowly scoped startup path with a checked trampoline and local APIC
-  delivery. Consume the matching dispatch token exactly once. Publish the
-  launch record before delivery; validate the attempt and target on entry.
+  delivery. Choose a supported mode using CPU capabilities, firmware data
+  and current configuration. Check target IDs, register access and cache
+  type before first use. Consume the matching dispatch token exactly once.
+  Order publication of the launch record before sending INIT/SIPI; validate
+  the attempt and target on entry. This startup-only sender is not the
+  general IPI or timer backend.
 - Enter the owned address space, stack, CPU protection state and private
   descriptors. Restrict AP code to local setup and a bounded one-shot arrival
   channel, then park. The AP must write its own evidence. Only the coordinator
@@ -2800,15 +2821,213 @@ Verification:
 Exit criteria:
 
 - The original four-core target has executing-core evidence and a bounded
-  failure outcome. Hand off for the normal pentest. Proceed to v0.37.1
+  failure outcome. Hand off for the normal pentest. Continue with v0.37.0.14
   after the usual release process; v0.37.7.1 still owns fabric identities,
   v0.37.8 concurrent queues, v0.37.9 strong revocation, v0.37.10 shared
   mappings and v0.37.11 restart/hotplug fencing.
 
+### v0.37.0.14 - Local APIC, IPI And Timer Backend
+
+Goal:
+
+Give every CPU its own working interrupt and timer hardware before a later
+milestone asks a released AP to sleep, wake or preempt.
+
+Deliverables:
+
+- Extend the v0.37.0.12 startup backend. Verify one supported xAPIC or
+  x2APIC mode across the admitted CPUs. Keep xAPIC and I/O APIC MMIO
+  uncached and kernel-only; check reported pin ranges against the owned
+  inventory and reject overlapping routes. Define spurious, error and timer
+  vectors. Read back the installed state on each CPU.
+- Provide a typed, targeted IPI with bounded controller checks. Specify the
+  compiler and architecture ordering between memory publication and the
+  selected MMIO or MSR send. Reject unknown or unrepresentable destinations
+  and broadcast. Delivery status is not a handler acknowledgement.
+- Route the few required legacy lines through the I/O APIC using validated
+  MADT overrides, or record why the line stays masked. Retire the 8259
+  route on APIC profiles. Keep a separate legacy smoke profile; never let
+  two controllers deliver the same line. General device IRQ transfer waits
+  for v0.41.1.
+- Add a calibrated local one-shot timer. Keep the PIT for calibration and
+  the existing smoke only. Settle the post-paging delivery question recorded
+  in v0.37.0.10 with evidence from this backend.
+
+Verification:
+
+- Run `cargo test -p aesynx-arch-x86_64 -p aesynx-core -p aesynx-kernel` and
+  `cargo xtask qemu-suite`. On two and four vCPUs deliver one IPI and one
+  timer interrupt to each CPU through its own handler under the active root,
+  then park the APs again. Use only a bounded setup mailbox. Compare route,
+  handler count and idle return against the v0.37.0.10 observation.
+  Cover a wrong destination, a spurious vector, a delivery error and a timer
+  that never fires. Check end-of-interrupt handling per source.
+
+Exit criteria:
+
+- Each CPU can receive a targeted interrupt and a local timer after paging
+  is active. No scheduling claim. Hand off for the normal pentest.
+
+### v0.37.0.15 - NMI And Machine-Check Entry Safety
+
+Goal:
+
+Extend the bootstrap fatal path for NMI and machine-check entry without
+assuming that masking ordinary interrupts excludes either event.
+
+Deliverables:
+
+- Give NMI, machine-check and double fault separate guarded IST stacks on
+  each CPU. Handle a nested NMI explicitly: an exception return inside the
+  handler can unblock NMIs while its IST stack is still in use. Define the
+  entry sequence before touching a possibly active frame; demonstrate safe
+  nesting or use a bounded terminal path. Do not enable a recoverable path
+  on a profile where stack integrity is unproven.
+- Restrict both handlers to fixed per-CPU emergency records. No allocation,
+  ordinary lock, fabric queue, capability table access or shared log writer.
+- Enable machine-check reporting only with its handler installed. Record the
+  redacted bank classification and treat every uncorrected or unclassified
+  error as fatal. Account for firmware-enabled reporting before OS setup.
+  Never return to a context whose state may be corrupt. Describe corrected
+  memory errors as telemetry, without claiming page retirement yet.
+- State which page-table edit, descriptor and lock windows an NMI may
+  interrupt, and what it may read there.
+
+Verification:
+
+- Run `cargo test -p aesynx-arch-x86_64 -p aesynx-kernel` and
+  `cargo xtask qemu-suite`. During development inject NMIs from the QEMU
+  monitor during idle, a held heap lock, a page-table edit and serial output,
+  including back to back. Exercise machine checks where the profile supports
+  them; label host-only classification tests separately. Verify stack
+  identity, recorded evidence and a correct resume or halt.
+
+Exit criteria:
+
+- A non-maskable event cannot reuse a live stack or enter ordinary kernel
+  services. Hand off for the normal pentest.
+
+### v0.37.0.16 - Cross-Core Stop And System Halt
+
+Goal:
+
+Provide a real way to stop another CPU. The revocation, quarantine and
+allocator contracts all allow "fence, reset or halt", but terminal halt
+currently masks interrupts on the local CPU only.
+
+Deliverables:
+
+- Define three distinct outcomes: a CPU acknowledged that it stopped, a CPU
+  was forced to stop by hardware, or its state is unknown. Only the first two
+  can establish an execution fence, and only for the identified attempt.
+  Silence and timeout are always unknown. A stop does not drain device
+  work, retire translations, release a pin or complete a revoke.
+- Use a reserved per-CPU stop record and the v0.37.0.15 NMI path. Bind the
+  request and reply to session, target, startup attempt and stop sequence;
+  include the fabric incarnation once assigned. Treat NMI as a prompt to
+  check the request, never as the request itself. After irrevocably leaving
+  normal execution, the target publishes its own acknowledgement and stays
+  on the terminal path. A later NMI must not return to ordinary work.
+- Evaluate INIT as the forced fallback for a CPU that does not answer. Verify
+  its architectural effect, and what it leaves in caches, translations and
+  devices, against vendor documentation before treating it as a fence. If
+  this cannot be shown, keep the result unknown, prohibit reuse and request
+  a platform reset. A reset request is not evidence that reset completed.
+- Elect one owner for a system-wide panic. It requests the stop, waits for a
+  bounded time, writes one report and halts or resets. Handle simultaneous
+  panics and a panic inside the stop path without ordinary locks or heap
+  access. Route shared-state failures here on multicore builds. Keep the
+  stop independent of healthy dispatch, the fabric and the log sink.
+
+Verification:
+
+- Run `cargo test -p aesynx-core -p aesynx-arch-x86_64 -p aesynx-kernel` and
+  `cargo xtask qemu-suite`. On four vCPUs stop CPUs that are parked, spinning
+  with interrupts masked and already halted. Confirm the state from the QEMU
+  monitor, not only from serial output. Race two panics, repeat a stop and
+  deliver a stale acknowledgement.
+
+Exit criteria:
+
+- A fatal error on one CPU stops all of them or reports exactly which are
+  unknown. Hand off for the normal pentest.
+
+### v0.37.0.17 - Kernel Stack Bounds And Crash Evidence
+
+Goal:
+
+Know how much stack each kernel path needs, and keep useful evidence when
+the kernel dies.
+
+Deliverables:
+
+- Estimate worst-case stack use for boot, exceptions, IRQ, NMI, machine
+  check and panic. Compare static frame sizes and call chains with observed
+  high-water marks from test stacks initialized before first use. Never
+  paint a live stack. List recursion, indirect calls and unresolved bounds.
+  Include nesting; a measurement alone is not an upper bound.
+- Set per-stack limits from this data with a stated margin. Reduce large
+  frames instead of growing stacks silently.
+- Define a fixed, versioned crash record with an integrity check: build
+  identity, CPU, boot phase, reason and recent event classes. Preallocate it
+  per CPU. Use a completion marker and checksum to detect torn writes, not
+  to assert authenticity. No addresses, key material, capability identifiers
+  or user data. Extract from a stopped development VM, not a promised
+  persistent panic log.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`. Compare
+  the observed high-water mark with the estimate on each smoke path.
+  Check each guard with a disposable guest or an isolated mapping fixture.
+  Decode completed panic and double-fault records on the host and reject
+  interrupted writes. Revisit budgets as new entry paths are added.
+
+Exit criteria:
+
+- Each installed stack has a measured budget and a checked guard. Report
+  paths where capture is impossible; never accept partial evidence.
+  Hand off for the normal pentest.
+
+### v0.37.0.18 - Hash And Constant-Time Primitives
+
+Goal:
+
+Provide one versioned digest interface for v0.37.1.5 reservation manifests,
+sealed objects, content addressing and audit chains. Keep the inputs and
+domain labels specific to each protocol.
+
+Deliverables:
+
+- Select an established hash and reviewed `no_std` implementation under
+  the dependency policy. Reuse an approved implementation when appropriate.
+  If v0.37.0.9 already depends on a digest internally, review that dependency
+  there; this release defines the protocol-facing API, not a new generator.
+- Put it behind a small interface with an explicit algorithm identifier,
+  domain separation, length limits and incremental input. Follow the
+  [crypto-agility rules](post-quantum-readiness.md); unknown algorithms fail.
+- Use a reviewed constant-time comparison for fixed-length authenticators
+  and secrets. Apply v0.37.0.8 erasure to sensitive intermediates. Inspect
+  optimized target code for both without claiming timing proof.
+- State the allowed uses. Table indexing and error detection do not become
+  security decisions because they use a strong hash.
+
+Verification:
+
+- Run `cargo test --locked --workspace`. Use published vectors, split inputs
+  at every block boundary and compare against an independent host
+  implementation. Reject unknown algorithms, missing domains and oversized
+  input. Inspect target code generation for the comparison and erasure.
+
+Exit criteria:
+
+- Later protocols name one reviewed hash interface. Signatures wait for
+  v0.46.7. Hand off for the normal pentest, then proceed to v0.37.1.
+
 ### v0.37.1 - Authority Identity And Endpoint Hardening
 
 Prerequisite: finish the [published release corrections](#closing-the-published-release-gaps)
-through v0.37.0.13. AP arrival and local registry checks do not replace the
+through v0.37.0.18. AP arrival and local registry checks do not replace the
 authority, endpoint and transaction contracts below.
 
 Goal:
@@ -4599,7 +4818,9 @@ Deliverables:
   remove it from role counts without freeing its resources. Test the live
   transition at v0.37.7.4 before normal links exist.
 - Fault-domain model for driver/service cores and future accelerator peers.
-- Quarantine state.
+- Quarantine withdraws admission; it is not proof of a stopped CPU. Require
+  a confirmed execution fence from v0.37.0.16, never its unknown outcome,
+  before relying on the absence of further execution.
 - Capability revoke-on-fault flow.
 - In-flight message cancel/replay policy.
 - DMA/IOMMU cleanup requirement before a driver service restarts.
@@ -4810,7 +5031,7 @@ Turn verified AP arrivals into independently progressing local dispatchers.
 Deliverables:
 
 - Release a parked processor exactly once against its current incarnation
-  and installed root. Arm a local timer and dispatch bounded local work with
+  and installed root. Use the v0.37.0.14 timer to dispatch bounded work with
   preemption and IRQ rules. Exercise the local executor, not a spin counter.
 - Provide a race-free check, arm, recheck and idle/wake sequence, including
   a timer fallback. Separate interrupt receipt, hardware EOI, pending work
@@ -4837,6 +5058,75 @@ Exit criteria:
 - Local work progresses independently of the bootstrap dispatcher.
   Hand off for the normal pentest.
 
+### v0.37.7.5 - Component Compromise And Containment Model
+
+Goal:
+
+Define which facts a service may assert and which must be independently
+checked before live cross-core grants. A correctly formed message is not
+evidence that its contents are true.
+
+Deliverables:
+
+- For the CPU driver, monitor, journal owner, quota coordinator, directory,
+  driver service, loader and ordinary domain, record what it can forge,
+  withhold, replay, observe and destroy. Name the check that limits it.
+- State the trust boundary plainly. All privileged CPU drivers share trust:
+  private roots limit accidents, not a compromised ring 0. A userspace monitor
+  must not gain ring-0 power, so list each request it can make and the local
+  check that still applies when the request is false.
+- Require participants to verify what they can check themselves: their own
+  incarnation, object, epoch, reservation and rights. A coordinator's claim
+  that another participant agreed needs evidence that participant issued.
+  Mark each case where this is impossible as trusted, with the reason.
+- Update the [threat model](threat-model.md) with these components, and give
+  each remaining trusted claim an owner and a later version or a non-claim.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `scripts/check-protocols.sh`.
+  Model inconsistent coordinator, participant and quota reports. Compare
+  commit, acknowledgement, epoch and refund decisions against independently
+  recorded evidence. Check conservation of rights and credits.
+
+Exit criteria:
+
+- Every authority message has a named trust assumption and a damage limit.
+  Hand off for the normal pentest.
+
+### v0.37.7.6 - Atomic Queue Storage And Ordering Model
+
+Goal:
+
+Isolate slot storage and memory ordering from live notification, scheduling
+and traffic classes. Prefer safe storage; justify any unsafe boundary.
+
+Deliverables:
+
+- Take these parts from the v0.37.8 contract: the storage boundary decision,
+  slot layout, cursor ownership, publication, acknowledgement, reuse, scrub
+  and wraparound. Implement them as one small module with no doorbell, no
+  sleep and no authority-bearing traffic.
+- Check bounds, generations and valid progress before using any cursor or
+  slot. State the single-writer and exclusive slot-access requirements;
+  cursor validation cannot make concurrent non-atomic payload writes safe.
+  Restrict these pages to trusted kernel endpoints. Never map this queue
+  writable by an untrusted domain; v0.45.1 owns that distinct boundary.
+- Record the unsafe inventory, each linearization point and the required
+  ordering per architecture in one place that v0.37.8 consumes unchanged.
+
+Verification:
+
+- Run `cargo test --locked --workspace`, the Loom or equivalent model and
+  Miri over the storage module. Include intentionally weakened orderings
+  that must fail. Feed arbitrary cursor and sequence values from the peer.
+
+Exit criteria:
+
+- The model matches the implementation on the covered schedules and Miri
+  checks the storage operations. Neither establishes hardware ordering.
+  Live execution stays in v0.37.8. Hand off for the normal pentest.
+
 ### v0.37.8 - Cache-Aware Atomic Fabric Queues
 
 Goal:
@@ -4854,6 +5144,9 @@ architectures as well as x86_64.
 
 Deliverables:
 
+- Integrate the v0.37.7.6 storage module with v0.37.0.14 delivery on live
+  CPUs. Add wakeups, identity stamps and traffic classes. Repeat the storage
+  checks if integration changes the ordering or ownership assumptions.
 - Start with permanently pinned v0.37.7.3 pages and non-delegating test
   traffic. Apply the no-wait and control-reserve rules of v0.37.8.1 from
   first use. Never recycle a timed-out endpoint or a shared page here.
@@ -5095,8 +5388,12 @@ driver DMA, or cross-core delegation becomes live.
 
 Implementation slicing:
 
-This milestone is too large to implement as one security change. It is split
-into reviewable units:
+This milestone is too large to implement as one security change. This version
+delivers unit 1 and the shared contract. Units 2 through 6 are v0.37.9.1
+through v0.37.9.5. A reference elsewhere in this plan to v0.37.9 as a
+prerequisite means the whole family through v0.37.9.5. Each unit owns its
+matching deliverables and checks below. Keep the existing Revoke model and
+its acceptance cases from the first unit onward:
 
 1. Prospective revoke and operation fences.
 2. Lineage and selective revocation.
@@ -5306,8 +5603,141 @@ Verification:
 
 Exit criteria:
 
-- Revocation semantics are precise enough for live shared memory, driver DMA,
-  and cross-core capability transfer to build on them.
+- v0.37.9: operations starting after the prospective fence are refused.
+  Check before/after histories against the reference model, including
+  retries. No strong completion claim. Hand off for the normal pentest.
+- Family exit at v0.37.9.5: revocation semantics are precise enough for live
+  shared memory, driver DMA and cross-core capability transfer to build on.
+
+### v0.37.9.1 - Lineage And Selective Revocation
+
+Goal:
+
+Deliver unit 2 of the v0.37.9 contract: revoke exactly the intended authority.
+
+Deliverables:
+
+- Implement lineage identity, bounded depth and fan-out, the four revocation
+  scopes and the revoke-one policy. Index every use by lineage.
+- Decide the bounded-capability rule here. v0.37.0.2 requires whole-object
+  authority for an object-wide revoke; define how a range-limited holder can
+  revoke only what it derived, or keep it denied.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `scripts/check-protocols.sh`.
+  Compare every scope with a reference graph, including reuse, exhaustion and
+  a grant racing with a subtree revoke.
+
+Exit criteria:
+
+- Each allowed scope removes exactly its intended authority. A single-entry
+  revoke with descendants either follows the explicit promotion rule or
+  is refused without mutation.
+  Hand off for the normal pentest.
+
+### v0.37.9.2 - Memory Object Pin And Reclaim Lifecycle
+
+Goal:
+
+Deliver unit 3: no frame is reused while anything can still reach it.
+
+Deliverables:
+
+- Implement the independent mutability, authority, residency and resource
+  axes, owner-recorded pins and the legal-state table. Reject illegal
+  combinations by construction where the type system allows it.
+- Connect zeroing to the end of the drain, never to its beginning.
+
+Verification:
+
+- Run `cargo test --locked --workspace`. Enumerate all state combinations,
+  race pin acquisition with revocation and stop at every transition.
+
+Exit criteria:
+
+- `Reclaimable` always means zero pins and zero pending invalidations.
+  Hand off for the normal pentest.
+
+### v0.37.9.3 - Translation Invalidation And Residency
+
+Goal:
+
+Deliver unit 4: a permission reduction completes only after every CPU that
+could hold the old translation has dropped it.
+
+Deliverables:
+
+- Implement activation permits, the residency snapshot and shootdown
+  acknowledgements as state machines with a modeled transport. Keep a
+  reserved path for shootdown traffic that ordinary load cannot fill.
+- Cover translations created by speculation during the edit window, and
+  paging-structure caches when an intermediate table is freed. State when a
+  single-page invalidation is not enough.
+- Model simultaneous reciprocal requests with interrupts masked. Never
+  wait for delivery that requires the waiter's own masked IRQ or held lock.
+  Defer the wait or service the reserved path safely; if progress cannot be
+  established, return bounded failure and retain the affected frames.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `scripts/check-protocols.sh`.
+  Cover mutual shootdowns, activation during the snapshot, a lost
+  acknowledgement and the freeing of a page-table page.
+
+Exit criteria:
+
+- The model has no stale translation after success and no mutual wait.
+  Live use starts in v0.37.10. Hand off for the normal pentest.
+
+### v0.37.9.4 - Device And In-Flight Operation Revocation Model
+
+Goal:
+
+Deliver unit 5: specify what revocation promises about work already started.
+
+Deliverables:
+
+- Complete the side-effect table for each operation class, including device
+  writes, endpoint calls and accepted leases. Model DMA quiesce, reset and
+  drain without claiming live hardware; v0.41.2 supplies that evidence.
+
+Verification:
+
+- Run `cargo test --locked --workspace`. Revoke before, during and after each
+  commit point. Check that no result claims rollback of a visible effect.
+
+Exit criteria:
+
+- Every revocable operation has a defined cancel, drain or contain outcome.
+  Hand off for the normal pentest.
+
+### v0.37.9.5 - Revocation Failure And Recovery
+
+Goal:
+
+Deliver unit 6 and close the family: failure results stay truthful.
+
+Deliverables:
+
+- Implement `Revoked`, `FailedContained` and `FailedUncontained` with a
+  persistent first reply, and connect containment to the fence outcomes of
+  v0.37.0.16. An unknown required participant cannot yield success. A
+  stopped CPU is not a retirement acknowledgement. Preserve obligations
+  and first replies across coordinator replacement within this boot; no
+  durable journal is assumed.
+- Run the combined scenarios of the complete v0.37.9 contract.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `scripts/check-protocols.sh`.
+  Replay outage, late reply, detached owner and coordinator loss across units
+  1 through 5 together.
+
+Exit criteria:
+
+- The whole v0.37.9 contract holds in the integrated model.
+  Hand off for the normal pentest.
 
 ### v0.37.10 - Kernel-Owned Shared Mapping Infrastructure
 
@@ -5503,6 +5933,41 @@ Exit criteria:
 - Cross-core authority and reclamation have live, attributable evidence.
   Hand off for the normal pentest.
 
+### v0.37.11.2 - Live Core Loss And Resource Recovery
+
+Goal:
+
+Recover only the resources for which survivors can demonstrate exclusive
+ownership after a CPU is lost. Retain the rest without losing accounting.
+
+Deliverables:
+
+- After a recorded v0.37.0.16 fence, classify everything homed on the lost
+  CPU: rebuildable, transferable with surviving evidence, or lost. Cover
+  objects, frames, journal shards, quota credits, links and pending calls.
+- Transfer a home only through the v0.37.4.1 owner-fencing rules, with a new
+  owner incarnation. Tell callers `ResourceLost` where evidence is missing;
+  never rebuild authority from what a client claims.
+- Keep frames that the lost CPU could still reach unavailable until the
+  fence, translation and DMA conditions are met. Without a fence, recover
+  nothing and continue only with unrelated work, or halt.
+- Name the CPUs whose loss is always fatal and explain why.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`. On four
+  vCPUs lose a CPU while idle, while holding a grant, during a revoke and
+  while owning remotely freed frames. Compare credits and frame totals with
+  the reference ledger. Repeat with an unknown stop outcome. Exercise DMA
+  only in the model here, then repeat device obligations in v0.41.2.
+
+Exit criteria:
+
+- For a recoverable loss, unrelated work continues with every resource
+  recovered, reported lost or still charged. Fatal loss follows the system
+  stop policy. Live CPU restart stays optional under v0.37.13.
+  Hand off for the normal pentest.
+
 ### v0.37.12 - Formal Models And Fault-Injection Conformance
 
 Goal:
@@ -5510,6 +5975,12 @@ Goal:
 Turn the multikernel proof targets into concrete executable artifacts before
 drivers and userspace services depend on the fabric, capability, and revocation
 protocols.
+
+Release slicing:
+
+This version owns the models, proofs, litmus tests and refinement tests.
+v0.37.12.1 owns the fault-injection harness and the live parts of the
+conformance checklist. Later references to v0.37.12 evidence mean both.
 
 Deliverables:
 
@@ -5626,9 +6097,38 @@ Verification:
 
 Exit criteria:
 
-- Aesynx has concrete model/proof/fault-injection evidence for the
-  authority-bearing fabric before driver services and userspace domains depend
-  on it.
+- v0.37.12: the model, proof and refinement results identify supported
+  behaviors and limits. Hand off for the normal pentest.
+- Family exit at v0.37.12.1: combine model and live fault evidence for
+  authority-bearing fabric before drivers and domains depend on it.
+
+### v0.37.12.1 - Fault Injection On Live Cores
+
+Goal:
+
+Separate the injected-failure campaign from the proofs of v0.37.12, so
+neither waits for or hides the other.
+
+Deliverables:
+
+- Take the fault-injection harness and the live items of the conformance
+  checklist from v0.37.12. Use seeded, replayable schedules. Keep injection
+  code out of normal images and make its presence visible in the image.
+- Trace model steps and live steps in the same vocabulary, so a live failure
+  can be replayed against the model.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and bounded development runs on 2, 4
+  and 8 vCPUs. Record which fault classes actually fired, the seed, input
+  and observed event order. Exercise the trace comparator with an expected
+  mismatch. A seed alone cannot reproduce live hardware scheduling.
+
+Exit criteria:
+
+- Each applicable class has an observed outcome and a replayable model
+  trace. Unavailable device and advisory cases retain their named later
+  milestones. Hand off for the normal pentest.
 
 ### v0.37.13 - Tagged TLB And Restart Live-Evidence Gate
 
@@ -5683,7 +6183,7 @@ claims.
 Deliverables:
 
 - This parallel hardware track conditions physical-platform claims only.
-  Continue the QEMU path at v0.38.0 from v0.37.12 without waiting for a
+  Continue the QEMU path at v0.38.0 from v0.37.12.1 without waiting for a
   board, hardware counters or optional v0.37.13 features. Keep the local
   development host at or below 12 vCPUs; larger runs require a separately
   provisioned host. Never extrapolate successful counts.
@@ -5878,6 +6378,11 @@ Deliverables:
   frame pins, cache discipline, completion owner and budget. Model CPU-owned,
   submitted, completed, draining and quarantined buffers. Enforce zeroing,
   global alias checks, ordered publication and synchronization on return.
+- Keep the early COM1, PIC and PIT port helpers separate from buffer
+  submission. Before a driver signals through a port or MMIO, bind the
+  compiler barrier, architecture/device ordering and cache maintenance to
+  the transport. Check completion ordering before the CPU reads a buffer.
+  Removing `nomem` alone does not establish device visibility.
 - Allow only a trusted broker and trusted device in the initial profile.
   Bounce buffers constrain what the broker shares, not what the device
   can address. No direct DMA authority for external drivers here.
@@ -5891,6 +6396,9 @@ Verification:
   partial transfers, cancellation during reset, late completions and lost
   drain evidence. Compare pins and charges with the revoke model. Inspect
   the QEMU device before bind; verify no premature DMA enablement.
+  Trace publication, notification, completion and first read in order;
+  inspect generated code for each supported transport. Repeat with actual
+  queues in v0.41.3 and check the lost-owner drain rules of v0.37.11.2.
 
 Exit criteria:
 
@@ -6194,6 +6702,16 @@ Implement or fail-closed gate the CPU and address-space hardening required
 before ring 3, mutually distrusting domains, or context switches can be treated
 as a real security boundary.
 
+Release slicing:
+
+This version delivers feature detection, the microcode and mitigation policy
+tables and the boot hardening state machine. v0.44.5.1 through v0.44.5.4 own
+entry and exit, page-table separation, extended registers and the active
+transition mitigations. A reference elsewhere in this
+plan to v0.44.5 as a prerequisite means the whole family through v0.44.5.4.
+The text below stays the shared contract; each item is delivered by the
+version that owns its part.
+
 Deliverables:
 
 - Correct x86_64 CPUID feature detection for Intel and AMD speculative controls,
@@ -6310,8 +6828,112 @@ Verification:
 
 Exit criteria:
 
-- The ring-3 path either enforces the selected domain-transition hardening on
-  every executing core or refuses to enter hostile userspace.
+- v0.44.5: each CPU has a checked boot decision, including explicit refusal
+  for missing evidence. Hand off for the normal pentest.
+- Family exit at v0.44.5.4: the transition path enforces the selected policy
+  or refuses hostile work. Use kernel-owned fixtures before v0.46.0 and
+  repeat the return checks at first user entry and preemption.
+
+### v0.44.5.1 - Hardened Kernel Entry And Exit
+
+Goal:
+
+Deliver the entry and return part of the v0.44.5 contract on its own.
+
+Deliverables:
+
+- Implement the return validation funnel, flag masking, `CLD`, `CLAC`
+  when SMAP is enabled, `SWAPGS` fencing if used, register scrubbing and
+  frame normalization. Define entry and exit fault paths. Prefer interrupt
+  return first; add the faster system-call path only with its own checks.
+- Combine with the v0.37.0.15 NMI rules at every instruction boundary where
+  the per-CPU base or stack is not yet valid.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite` with
+  kernel-owned fixtures. Use hostile register values, disassembly checks and
+  NMI injection across the entry sequence.
+
+Exit criteria:
+
+- Every path out of the kernel passes one validated exit.
+  Hand off for the normal pentest.
+
+### v0.44.5.2 - Kernel And User Page-Table Separation
+
+Goal:
+
+Deliver the dual-root part of the v0.44.5 contract.
+
+Deliverables:
+
+- Build a user root with the domain mappings and an exact supervisor-only
+  entry subset: trampoline, entry stacks, essential descriptors and emergency
+  entry data. No ordinary kernel data. Check entry during both root changes.
+  Apply the v0.37.7.3 and v0.37.10 rules to both roots, including updates,
+  invalidation and retirement. Record whether a verified CPU exemption
+  permits a shared root under the selected policy.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`. Compare
+  the mapped set of the user root with an exact allowlist on every CPU. Test
+  a permission reduction that affects both roots.
+
+Exit criteria:
+
+- The root matches the isolation profile or the CPU is refused for hostile
+  work. Hand off for the normal pentest.
+
+### v0.44.5.3 - Extended Register State Ownership
+
+Goal:
+
+Deliver the SIMD/FPU part of the v0.44.5 contract.
+
+Deliverables:
+
+- Define the supported state components, save-area size and layout checks,
+  eager switching, first-use clearing and erasure on teardown. Reject
+  components the kernel does not manage. Keep kernel code free of extended
+  registers unless a guarded region owns them.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`. Use
+  register sentinels across fixtures, malformed save areas and CPUs with
+  different feature sets.
+
+Exit criteria:
+
+- A restored domain sees only its own or initialized extended state.
+  Hand off for the normal pentest.
+
+### v0.44.5.4 - Transition Mitigations And Core Admission
+
+Goal:
+
+Deliver the predictor, buffer and microcode part, and close the family.
+
+Deliverables:
+
+- Implement the selected barriers and buffer clearing at domain switches,
+  with the reason for each. Compare each CPU against the required set and
+  keep weaker CPUs out of hostile work.
+- Record the measured cost per switch. A mitigation may not be dropped for
+  speed without a documented profile change.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite` on the
+  default and a feature-rich CPU model. Simulate one weaker AP. Repeat the
+  complete v0.44.5 contract.
+
+Exit criteria:
+
+- Every CPU that runs hostile code meets one stated mitigation set.
+  Hand off for the normal pentest.
 
 ### v0.44.6 - Kernel PIE And KASLR Activation
 
@@ -6573,6 +7195,42 @@ Exit criteria:
 - A CPU can transfer execution without sharing task-private state.
   Hand off for the normal pentest.
 
+### v0.45.4 - Secret Memory Class
+
+Goal:
+
+Give secrets dedicated storage and explicit access lifetimes before first
+user entry. This restricts mappings and exports, not a trusted reader's
+ability to copy bytes it can see.
+
+Deliverables:
+
+- Add a secret memory object: non-shareable and non-executable, excluded from
+  crash records, telemetry, snapshots, debug reads and world facts, and
+  absent from any broad kernel mapping. Access uses short, explicit windows.
+- Erase with the v0.37.0.8 contract on every release, failure and teardown
+  path, after stale observers are fenced. Cover saved registers and copies
+  made during system calls. Exercise the latter when v0.46.4 is live.
+  This does not protect against a compromised host, hardware attacks or
+  side channels outside the selected profile.
+- Migrate the v0.37.0.9 generator from private bootstrap storage. Fence
+  old access, erase the source and reject duplicate or partial activation.
+  A cold boot must still seed before the general memory class is available.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`. Place a
+  test-only sentinel in a secret object. Check denied mappings and exports,
+  interrupted migration and cleanup. Inspect retired storage, saved context,
+  logs and crash records. A halted CPU may retain live state; do not claim
+  post-crash erasure or persist guest memory containing real secrets.
+
+Exit criteria:
+
+- All owned copies in the tested release paths are cleared before reuse.
+  Unfenced storage stays unavailable; diagnostics never export the sentinel.
+  Hand off for the normal pentest.
+
 ### v0.46.0 - Enter Ring 3
 
 Goal:
@@ -6816,6 +7474,38 @@ Exit criteria:
 - Scheduler and AI policy work has a concrete task-ownership transfer protocol
   instead of treating migration as a local queue operation.
 
+### v0.46.3.1 - Deterministic Placement And CPU Admission
+
+Goal:
+
+Decide where work runs without AI, so that advice in Phase 14 has a real
+baseline to be compared with and to fall back to.
+
+Deliverables:
+
+- Build on v0.46.2 budgets and v0.46.3 migration. Define initial placement
+  and rebalancing from local facts and bounded messages: load, affinity,
+  security domain, object home and migration cost.
+  No global run queue and no reading of another CPU's queue. Use hysteresis
+  so tasks do not bounce between CPUs.
+- Admit a reserved CPU budget only when the target CPU can still honour its
+  existing reservations. Always reserve time for revocation, shootdown,
+  fault and supervision work. Reject instead of overcommitting silently.
+- Define behavior under overload and after CPU loss, including which work is
+  refused first.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`. Compare
+  decisions with a reference policy. Exercise overload, conflicting affinity,
+  simultaneous requests for work, stale load facts and a lost CPU. Measure
+  that a reserved task keeps its share beside a CPU-bound hostile task.
+
+Exit criteria:
+
+- Placement is reproducible, bounded and useful with every advisor disabled.
+  Hand off for the normal pentest.
+
 ### v0.46.4 - Minimal Capability Syscall ABI
 
 Goal:
@@ -6862,6 +7552,8 @@ Deliverables:
   - capability-table inspection where authorized;
   - controlled memory mapping/object operations needed by init and loader
     bring-up.
+  - v0.46.4.1 adds capability management; v0.46.4.2 adds notifications, timers
+    and waiting on several sources. Reserve their number ranges here.
 - Unknown syscall numbers, unsupported ABI versions, unknown mandatory flags,
   malformed handles, stale handle generations, and reserved fields are rejected
   before mutation.
@@ -6915,6 +7607,69 @@ Exit criteria:
 
 - Aesynx has a stable minimal syscall/endpoint ABI contract before runtime
   wrappers or init depend on it.
+
+### v0.46.4.1 - Capability Management Operations
+
+Goal:
+
+Extend the v0.46.4 ABI so a domain can derive, transfer, revoke or drop
+authority without gaining access to another domain's table.
+
+Deliverables:
+
+- Add derive with reduced rights or range, grant and move through a call,
+  revoke by scope, and delete of the caller's own entry. Reuse the v0.37.1
+  and v0.37.9 paths; no second implementation for local callers. Separate
+  dropping a handle from revoking descendants. Check local ownership and
+  bind each accepted transfer to the receiver and call incarnation.
+- Define revoke as an operation with bounded steps and a queryable result,
+  not one unbounded system call. Keep multi-owner coordination on the
+  service side of the ABI; exercise it with the test coordinator until
+  v0.48.1. Charge the caller while reserving enough progress to prevent
+  a stalled caller from blocking revocation.
+- Define table-full behavior and prevent a sender from filling a receiver's
+  table: the receiver supplies the slots it accepts.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`. From
+  ring 3 exercise amplification attempts, stale handles, deletion during a
+  call, revoke of deep trees, unwanted grants and exit during a revoke.
+
+Exit criteria:
+
+- User domains can reduce, transfer and withdraw authority within bounds.
+  Hand off for the normal pentest.
+
+### v0.46.4.2 - Notifications, Timers And Waiting On Several Sources
+
+Goal:
+
+Let a service wait for messages, timers, interrupts and shared-ring activity
+without polling or needing one task per source.
+
+Deliverables:
+
+- Add a small notification object with sticky, coalescing bits. A signal
+  carries no authority and never blocks the sender. Signaling and waiting
+  require distinct rights. Bind the object to its owner incarnation and
+  connect interrupt and shared-ring wakeups to it.
+- Add per-domain timers with quotas, coarse resolution by default and a
+  separate right for precise time, following the existing clock rights.
+- Add one bounded wait over a fixed set of sources. Define fairness, the
+  check-then-sleep race, spurious wakeups, cancellation and what happens when
+  a source is revoked while waiting.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`. Signal
+  at each boundary of the wait, from the same and another CPU. Exhaust timer
+  quotas, revoke a source and keep one source busy while another is ready.
+
+Exit criteria:
+
+- A single-task service can serve several clients without lost wakeups or
+  busy waiting. Hand off for the normal pentest.
 
 ### v0.46.5 - User Fault Delivery Policy
 
@@ -7045,6 +7800,42 @@ Exit criteria:
 - Native userspace starts from a small domain model that cannot be confused
   with POSIX-style multithreaded processes.
 
+### v0.46.7 - Signature Verification And Trust Root
+
+Goal:
+
+Provide one verification library with separate, explicit trust roles for
+the bootstrap index, executable provenance and advisory models.
+
+Deliverables:
+
+- Choose a reviewed `no_std` verifier and record the dependency decision.
+  Use the algorithm-tagged envelope from the
+  [post-quantum roadmap](post-quantum-readiness.md), with room for several
+  signatures. Verification only: no signing key ever enters the system image.
+- Define the trust root: where it comes from, which roles each key may sign,
+  versioning, rotation, revocation and test-key separation. A release image
+  must reject test keys.
+- Bound envelope, signer count, encoding and algorithm before verifying
+  exact bytes and role. Keep verification out of dispatch. Test the library
+  here; the boot index uses a bounded bootstrap verifier in v0.47.1.1.
+  Confined services reuse it once available. Signatures grant no authority.
+- State the limit clearly. Until verified boot exists, whoever can replace
+  the kernel image can replace the trust root inside it.
+
+Verification:
+
+- Run `cargo test --locked --workspace`. Use published vectors, an
+  independent verifier, malformed envelopes and keys, wrong roles, revoked
+  keys and truncated input. Fuzz the envelope parser. Check that a failed
+  verification cannot be continued by any caller.
+
+Exit criteria:
+
+- One verifier accepts only the expected role and trust policy in fixtures
+  for v0.47.1.1, v0.47.2 and v0.59.0. Repeat at each actual integration.
+  Hand off for the normal pentest.
+
 ### v0.47.0 - aesynx-abi And aesynx-rt
 
 Goal:
@@ -7062,8 +7853,10 @@ Deliverables:
 - ABI constants and generated/centralized definitions for syscall numbers,
   endpoint operation IDs, flags, handles, object IDs, error codes, wire
   endianness, and value-schema IDs.
-- Safe wrappers over the v0.46.4 syscall/endpoint ABI. Runtime wrappers do not
-  expose kernel-private structs or raw unchecked capability IDs as authority.
+- Safe wrappers over v0.46.4 through v0.46.4.2, including owned handle
+  transfer and return on rejection, revoke progress, timers and wait sets.
+  Test cancellation and unsupported features. Do not expose kernel-private
+  structs or raw unchecked capability IDs as authority.
 - Publish the v0.46.1 checked ring and atomic types. Repeat their alias
   and revocation tests on the public wrappers.
 - User TLS contract:
@@ -7159,6 +7952,7 @@ later general object store.
 
 Deliverables:
 
+- Use the v0.46.7 verifier and trust root; do not add a second one.
 - Package independent component bytes and canonical load plans as boot
   data. Bind a bounded, versioned index to an approved verification root
   supplied independently of the payload. Separate identity, signature,
@@ -7192,7 +7986,10 @@ ELF policy engine.
 
 Architecture:
 
-- Full ELF parsing should live in a confined loader service where possible.
+- Full ELF parsing belongs in a confined loader service. For this family
+  the "verified boot capsule" means the authenticated v0.47.1.1 index,
+  payloads and plans under the trusted boot path, not verified firmware
+  or authentication of the running kernel.
 - Preferred trust model is a canonical signed load manifest: the executable
   object contains a canonical segment/load manifest covered by the object
   signature or boot-capsule signature, and the kernel checks the proposed load
@@ -7204,6 +8001,16 @@ Architecture:
 - Initial `aesynx-init` may use a boot-capsule-provided, hash-bound load plan
   to avoid a circular dependency on `loaderd`, but that plan is covered by the
   verified boot capsule, not merely placed next to it.
+
+Release slicing:
+
+This version delivers the sealed identity, the canonical load-plan format,
+the kernel validator and transactional mapping of position-fixed static
+images. v0.47.2.1 owns ELF parsing, v0.47.2.2 image instances and shared
+text, and v0.47.2.3 randomization. A reference elsewhere in this
+plan to v0.47.2 as a prerequisite means the whole family through v0.47.2.3.
+The text below stays the shared contract; each item is delivered by the
+version that owns its part.
 
 Deliverables:
 
@@ -7403,8 +8210,84 @@ Verification:
 
 Exit criteria:
 
-- Executable loading and user ASLR are explicit, sealed, fuzzed, and
-  transactional before external native commands run.
+- v0.47.2: a static fixture can be staged and unwound from the verified
+  index, with no executable dispatch, residual mappings or quota leaks.
+  Hand off for the normal pentest.
+- Family exit at v0.47.2.3: executable loading and user ASLR are explicit,
+  sealed, fuzzed and transactional before external native commands run.
+
+### v0.47.2.1 - Confined ELF Loader Service
+
+Goal:
+
+Deliver the parsing part of the v0.47.2 contract outside the kernel.
+
+Deliverables:
+
+- Implement the ELF policy as a pure library and a restricted service
+  interface. The loader proposes a plan; it cannot install mappings. Run
+  it as a bounded fixture here. Real loader service dispatch waits for
+  spawn, init and the handoff in v0.48.3. Never parse ELF in ring 0.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and the parser's development fuzz
+  harness. Compare with an independent parser. Feed canonical and mismatched
+  fixture plans directly to the kernel validator and check exact binding.
+
+Exit criteria:
+
+- A compromised parser can cause a failed load, not a wrong mapping.
+  Hand off for the normal pentest.
+
+### v0.47.2.2 - Executable Image Instances And Shared Text
+
+Goal:
+
+Deliver the image-instance and executable-transition part of the contract.
+
+Deliverables:
+
+- Implement private staging, relocation, sealing, final mapping, shared text
+  and derived-edge revocation. Keep write and execute permissions exclusive
+  over every alias, on every CPU, at every step.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`. Stop at
+  each step, revoke source and instance separately and check for remaining
+  staged content, aliases and translations.
+
+Exit criteria:
+
+- Publish only a fully sealed image. On failure roll back or quarantine
+  outstanding resources until stale observers are fenced.
+  Hand off for the normal pentest.
+
+### v0.47.2.3 - User Address-Space Randomization
+
+Goal:
+
+Deliver the ASLR part and close the v0.47.2 family.
+
+Deliverables:
+
+- Randomize executable, stack, heap and mapping placement from separate
+  generator domains. Record effective entropy and the behavior without
+  randomness. Mark fixed layouts as test-only.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`. Check
+  distribution, guard gaps, collisions, generator refusal and that no public
+  output reveals a layout. Repeat the complete v0.47.2 contract.
+
+Exit criteria:
+
+- Randomized profiles enforce their placement policy or refuse launch.
+  Deterministic fixtures are visibly distinct. No claim that two random
+  draws can never coincide.
+  Hand off for the normal pentest.
 
 ### v0.47.3 - Transactional Domain Spawn
 
@@ -7573,6 +8456,37 @@ Exit criteria:
 - Aesynx has an auditable domain teardown path before normal process restart or
   hostile-domain lifecycle management.
 
+### v0.47.4.1 - Memory Pressure And Exhaustion Policy
+
+Goal:
+
+Define what happens when memory runs out, before many domains compete for it.
+
+Deliverables:
+
+- Back each admitted guarantee with real capacity and track a ceiling.
+  Charge shared and pinned frames without counting them twice. Refuse work
+  that exceeds what was admitted; do not overcommit silently and do not kill
+  an unrelated domain to make room.
+- Send bounded pressure notifications to services that opted in, and define
+  the order in which optional caches are released. Borrow free frames
+  between CPUs only through the v0.37.7.2 transfer protocol.
+- Keep reserves for revocation, faults, teardown and supervision outside
+  ordinary limits. Teardown must succeed with no ordinary memory left.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`. Exhaust
+  one domain, one CPU and the whole machine. Then revoke, kill and restart a
+  fixture domain using the v0.47.3 and v0.47.4 paths. Check guarantees
+  and reconcile available, charged and quarantined totals. Repeat on a
+  supervised service in v0.48.3.
+
+Exit criteria:
+
+- Running out of memory is a typed result for the caller responsible, and the
+  system can still recover. Hand off for the normal pentest.
+
 ### v0.48.0 - aesynx-init
 
 Goal:
@@ -7582,7 +8496,9 @@ Start first native user process.
 Deliverables:
 
 - `aesynx-init`.
-- Initial capability bundle.
+- Initial capability bundle. Record the expected rights, delegations,
+  mappings, quotas and service roles as versioned data from the start.
+  Use these inputs in the v0.48.7 system manifest, not a second grant list.
 - Look up init by its sealed v0.47.1.1 role. Supply explicit console,
   launch, local control and supervision handles. Preserve a minimal
   diagnostic path if init cannot start; do not require a running monitor,
@@ -7691,6 +8607,7 @@ Deliverables:
 - Make a cross-core call with an attenuated buffer grant. Exercise bounded
   wait, cancellation, budget return, migration of an eligible waiting task,
   strong revoke, teardown and successful subsequent service use.
+- Repeat the v0.47.4.1 pressure and restart cases with a supervised service.
 - Restart a monitor and the service separately. Fence stale routes and
   old grants. Preserve an independent diagnostic and local-work path.
   Distinguish a software restart from a CPU restart or isolated DMA.
@@ -7705,6 +8622,36 @@ Verification:
 Exit criteria:
 
 - The live service path works without a privileged global coordinator.
+  Hand off for the normal pentest.
+
+### v0.48.3.1 - Hostile Monitor And Service Containment
+
+Goal:
+
+Check the v0.37.7.5 trust assumptions on real endpoints when a monitor
+provides inconsistent evidence rather than simply stopping.
+
+Deliverables:
+
+- Exercise the service contracts with bounded fixtures for inconsistent
+  decisions, stale owner evidence, quota mismatches and unavailable routes.
+  Use the trusted device broker, never direct test-domain DMA.
+- Measure what each can reach. Remove any handle that is not needed for its
+  role, and move checks to the participant where evidence allows it.
+- Define how a misbehaving monitor is detected, fenced and replaced, and who
+  has the authority to do that.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite` on four
+  vCPUs. Compare the damage with the limits recorded in v0.37.7.5. Unrelated
+  domains must keep their authority, memory and CPU share.
+
+Exit criteria:
+
+- Unverified statements cannot create authority or alter unrelated domains.
+  Record availability dependencies separately; no silent expansion of the
+  trusted computing base.
   Hand off for the normal pentest.
 
 ### v0.48.4 - Supervised Quiescence And Reboot
@@ -7737,6 +8684,102 @@ Exit criteria:
 
 - A supervisor can distinguish clean quiescence from forced reset.
   Hand off for the normal pentest.
+
+### v0.48.5 - Audit And Telemetry Service
+
+Goal:
+
+Move collection, correlation and export into a supervised service. Keep
+the decision to admit or deny an operation with its enforcing owner.
+
+Deliverables:
+
+- Implement the full per-CPU ring contract described in v0.61.2, including
+  writer ownership, sequence exhaustion and torn-record handling. A generation
+  check cannot legalize a data race: use atomic payload access or prevent
+  overlapping read/write ownership. Keep security audit on a separate
+  reserved channel that telemetry load cannot fill.
+- Add a confined `auditd` that drains each CPU, preserves per-CPU order and
+  gaps, and links records in a hash chain with checkpoints. Export over a
+  bounded channel until storage exists. Do not invent a global order.
+  A hash chain alone cannot attest its own completeness. Compare against
+  independently retained producer watermarks or checkpoints; mark the
+  unanchored tail unknown after collector loss.
+- Define who may read which records, redaction before release and what the
+  system does when the service is slow, dead or full. Losing the service must
+  not stop revocation or allow unaudited grants.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`. Remove,
+  reorder and truncate records and check detection. Kill the service during a
+  grant and a revoke, fill both channels and restart it.
+
+Exit criteria:
+
+- Report verified intervals, gaps and unverifiable tails separately.
+  Durable authenticated storage waits for v1.1.1. Hand off for the normal pentest.
+
+### v0.48.6 - Core Drain And Service Evacuation
+
+Goal:
+
+Empty a CPU on purpose, using the same ownership rules as an emergency.
+
+Deliverables:
+
+- Stop new placement, move eligible tasks, transfer or retire homed objects,
+  re-route interrupts and links, settle journals and credits, then park the
+  CPU with an acknowledgement. Refuse the drain and name the blocker when
+  something cannot move.
+- Keep the CPU online with its private resources and a reserved control path.
+  Re-admit only a continuously parked CPU with a matching incarnation and
+  renewed placement authority. This does not enable hotplug or restart.
+- Use the v0.37.11.2 classification if the CPU fails during the drain.
+
+Verification:
+
+- Run `cargo xtask qemu-suite` on four vCPUs. Drain an active CPU under load,
+  cancel halfway, block it with a pinned task and lose it halfway. Compare
+  object homes, credits and frames before and after.
+
+Exit criteria:
+
+- No workload, active device route or transferable obligation is stranded
+  on the parked CPU. Reconcile retained control resources separately.
+  Hand off for the normal pentest.
+
+### v0.48.7 - System Authority Manifest And Confinement Check
+
+Goal:
+
+Compute which resources each boot role can reach, directly or through
+other services, and compare the result with the intended authority graph.
+
+Deliverables:
+
+- Describe the initial authority of every boot component in one checked
+  manifest: objects, rights, endpoints, memory sharing, devices and budgets.
+  Generate the init bundle from it, so there is no second list to drift.
+- Compute a conservative reachability graph on the host. Include delegation
+  rights, broker operations, shared mappings and bounds. Distinguish device
+  control from access to a mediated service. Flag unmodeled edges, not just
+  explicit violations. Do not expose a global table reader to applications.
+- Compare the manifest with per-owner redacted records at a defined boot
+  checkpoint before runtime delegation. Match roles and rights, not raw
+  handle values. Omitted or inconsistent owners mean incomplete evidence.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`. Add a
+  forbidden direct path and an indirect one, and show that both are found.
+  Add an unlisted live grant and show that the comparison reports it.
+
+Exit criteria:
+
+- Initial grants match the manifest at that checkpoint. Recheck when boot
+  roles such as the shell arrive. This is not a proof of all runtime flows;
+  covert channels stay with v0.44.7. Hand off for the normal pentest.
 
 ### v0.49.0 - Native Shell Built Into Init
 
@@ -7958,6 +9001,36 @@ Exit criteria:
 - Shared-address-space tasks become an explicitly negotiated
   authority-bearing feature after the single-task userspace profile has proven
   itself end to end.
+
+### v0.51.3 - Userspace Isolation And Accounting Conformance
+
+Goal:
+
+Check the full path from an ordinary guest task through the runtime, ABI
+and local enforcement. Host-only models cannot show that these agree.
+
+Deliverables:
+
+- Define reproducible workloads for single- and multi-task domains with
+  explicit starting grants and quotas. Cover permitted operations, typed
+  denial, cancellation, mapping changes, fault delivery and teardown.
+- Compare results from the guest with an independent record of expected
+  grants, owners, frames, pins, credits and audit events. Check global W^X
+  and progress of an unrelated domain during the same run.
+- Preserve minimal regression cases for discrepancies. Keep observation
+  authority in the test harness, outside the domain under test.
+
+Verification:
+
+- Run `cargo xtask qemu-suite` and bounded one- and four-vCPU development
+  scenarios. Replay the same decisions against the model, record the
+  observed schedules, duration and coverage. Validate the comparator with
+  a fixture containing a known accounting mismatch.
+
+Exit criteria:
+
+- The supported cases match the documented isolation and accounting rules.
+  Record untested paths separately. Hand off for the normal pentest.
 
 ## Phase 12: Object Graph And Boot Bundle
 
@@ -8190,6 +9263,7 @@ Load model objects safely.
 
 Deliverables:
 
+- Reuse the v0.46.7 verifier, envelope and key policy for the items below.
 - Model object manifest.
 - Schema version check.
 - Hash check.
@@ -8276,7 +9350,8 @@ source.
 
 Deliverables:
 
-- Capability-scoped fact ingestion from kernel/service telemetry streams.
+- Capability-scoped fact ingestion from kernel/service telemetry streams, using
+  the v0.48.5 rings and their gap records.
 - Capability-scoped query API for native userspace.
 - Canonical fact types versus derived/projection fact types.
 - Source identity, boot/session nonce, core/domain incarnation, schema version,
@@ -8335,6 +9410,8 @@ Deliverables:
 - Evaluate the fixed-point heuristic in userspace in shadow mode. Check
   proposed actions against current local state; defer live scheduler
   influence to the metered v0.61.2 service.
+- Compare against the deterministic placement policy of v0.46.3.1, not only
+  against local round-robin.
 - Confidence score.
 - Deterministic fallback.
 - Model disable boot flag.
@@ -8440,6 +9517,8 @@ Deliverables:
     after authority is removed if even emergency evidence is exhausted;
   - noncritical scheduling telemetry may be lossy and increments loss counters;
   - operator/debug telemetry never blocks scheduler dispatch.
+- Reuse the v0.48.5 ring protocol below. Check the AI consumer's rights,
+  handling of incomplete evidence and behavior under sustained loss.
 - OS-world trace emission targets zero allocation, zero locking, and zero copy
   on the normal event path: per-core single-writer binary rings, read-only
   collector mappings, release/acquire slot publication, slot generations,
@@ -8515,10 +9594,16 @@ Deliverables:
 - Shell smoke.
 - Optional virtio smoke.
 - Record a distinct live multikernel scenario. On four vCPUs, trace an
-  actual shell request across monitor-managed domains, grant and retire
-  a buffer, stop a monitor and observe independent local progress before
-  rebinding. Compare results with one vCPU; distinguish private state,
-  delegated sharing and measured progress from four startup messages.
+  actual shell request across monitor-managed domains. Demonstrate a
+  cross-core wake and reply, grant a scoped buffer, strongly revoke it,
+  check denial of subsequent access and retire it only after drain. Stop
+  a monitor and observe independent local progress before rebinding.
+  Compare results with one vCPU; four startup messages are not evidence.
+- In separate runs, exercise CPU drain, confirmed stop and missing stop
+  evidence. Reconcile recovery or retained charges with v0.37.11.2. Keep
+  a fatal system stop separate from the continuing service scenario.
+- Reconcile the v0.48.7 manifest with the actual boot roles, including the
+  shell. Verify the v0.48.5 collector reports gaps without blocking revoke.
 
 Verification:
 
@@ -8528,7 +9613,9 @@ Verification:
 
 Exit criteria:
 
-- Development can safely continue.
+- A repeatable four-vCPU run demonstrates live cooperation and recovery,
+  with distinct evidence for stop outcomes, authority and audit. Hand off
+  for the normal pentest.
 
 ### v0.63.0 - Documentation Freeze 1
 
@@ -8568,6 +9655,10 @@ Deliverables:
 - Driver authority audit.
 - Boot authority audit.
 - Model-loading safety audit.
+- Cross-core review: stop outcomes, revocation, link reuse, recovery after core
+  loss, and monitor compromise.
+- Compare the live system with the v0.48.7 authority manifest.
+- Side-channel and covert-channel claims compared with the active profile.
 
 Verification:
 
@@ -8575,7 +9666,33 @@ Verification:
 
 Exit criteria:
 
-- No known critical authority bypass remains.
+- Resolve blockers immediately. Each remaining item has a severity, owner
+  and v0.64.1 disposition. No known critical authority bypass remains.
+  Hand off for the normal pentest.
+
+### v0.64.1 - Security Findings Closure
+
+Goal:
+
+Fix and retest what v0.64.0 finds, before performance work changes the code.
+
+Deliverables:
+
+- Resolve every authority, isolation and memory-safety finding with a
+  regression test. For anything accepted, record the owner, reason, affected
+  profile and removal version.
+- Repeat v0.48.3.1, v0.48.7 and v0.51.3 on the resulting code. Update the
+  threat model so every claim names its evidence or becomes a non-claim.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`. Confirm
+  that each regression test fails without its fix.
+
+Exit criteria:
+
+- No known critical or high finding remains open. Record residual limits
+  and retest outcomes. Hand off for the normal pentest.
 
 ### v0.65.0 - Performance And Stability Pass
 
@@ -8599,6 +9716,36 @@ Verification:
 Exit criteria:
 
 - No common crash path in 1.0 demo workflow.
+
+### v0.65.1 - Multikernel Scaling And Endurance
+
+Goal:
+
+Measure scaling, control-path latency and resource balance under sustained
+load. Separate local work from work that requires cross-core coordination.
+
+Deliverables:
+
+- Measure message latency, throughput, wakeups, revoke and shootdown cost,
+  and independent work on 1, 2, 4 and 8 vCPUs. Use one CPU for local costs
+  only. Report distributions, time source, run length, host and accelerator.
+  Establish comparison budgets, not new release thresholds.
+- Name each shared structure that limits scaling. Report results that favour
+  a simpler shared design as well; QEMU cannot settle cache behavior.
+- Run long mixed workloads with service restarts, core drain, memory pressure
+  and test counters near retirement. Check for leaks, drift and starvation;
+  exhausted authority counters must retire, never wrap into reuse.
+
+Verification:
+
+- Use `cargo xtask qemu-suite` as a baseline, then repeat bounded workload
+  runs and report their spread. Compare object, frame, credit and journal
+  totals at the start and end, accounting for pinned and quarantined work.
+
+Exit criteria:
+
+- Scaling limits are documented and long runs end with balanced totals.
+  Hand off for the normal pentest.
 
 ### v0.66.0 - 1.0 Feature Freeze
 
@@ -8706,7 +9853,16 @@ Required:
 - Capability table.
 - Local object registry.
 - Service queues.
+- Four-core QEMU multikernel demonstration from v0.62.0: independent local
+  dispatch, real IPC, user-domain coordination and recovery. A one-core
+  build can demonstrate the base OS only, not this claim.
+- QEMU multicore boot through SMP/APIC hardware mechanisms.
+- Live concurrent core-to-core ping/pong with real wakeups.
+- Capability grant over IPC and strong revocation between cores.
+- Cross-core stop and a truthful result after losing a core.
 - Structured telemetry.
+- Audit service with visible gaps.
+- System authority manifest that matches the booted system.
 - AI policy interface with deterministic fallback.
 - Native user-mode init.
 - Native shell.
@@ -8724,12 +9880,6 @@ Required:
 
 Preferred:
 
-- Four-core QEMU multikernel demonstration from v0.62.0: independent local
-  dispatch, real IPC, user-domain coordination and recovery. A one-core
-  build can demonstrate the base OS only, not this claim.
-- QEMU multicore boot through SMP/APIC hardware mechanisms.
-- Core-to-core ping/pong.
-- Capability grant over IPC.
 - Virtio RNG.
 - Virtio block.
 - Virtio network.
@@ -8752,6 +9902,10 @@ Explicit non-goals:
 - Accelerated graphics or physical GPU drivers (basic Virtio scanout is
   a separate QEMU feature).
 - Real hardware support.
+- Verified boot. Signatures inside the image do not protect against someone who
+  can replace the image.
+- Isolation from a malicious device, firmware, QEMU or host.
+- Suitability for high-assurance or military use; see v2.1.
 - Production-grade storage persistence.
 - Online AI learning.
 - Formal proof of the kernel.
@@ -8762,6 +9916,9 @@ Verification:
 - Full smoke suite passes.
 - `cargo xtask image` creates the release image.
 - `cargo xtask qemu` boots into the native userspace shell.
+- Replay the v0.62.0 four-vCPU service and stop scenarios on the candidate,
+  including the boot authority comparison and visible audit gaps. A shell
+  transcript by itself is insufficient.
 - The 1.0 demo script works:
 
 ```text
@@ -8843,6 +10000,31 @@ Keep these dependencies when expanding the post-1.0 tracks:
 - Virtio block integration.
 - Read-only FAT32 EFI boot shim where needed for boot compatibility.
 
+### v1.1.1 - Encrypted Storage And Key Service
+
+- Protect data and metadata on untrusted storage. The executing machine
+  and key service remain trusted; a QEMU host can inspect guest memory.
+  Report freshness separately from integrity.
+- Confined key service using the v0.45.4 secret memory class. Clients get
+  operations, not key bytes.
+- Key hierarchy, rotation, erase by key destruction, and nonce rules that
+  survive a crash, a restored snapshot and a cloned disk.
+- Clear limit: without a hardware-backed counter, whole-disk rollback can be
+  detected only against state kept elsewhere.
+- Durable, authenticated audit storage for v0.48.5.
+
+### v1.1.2 - Principals, Sessions And Login
+
+- Authenticated human and service principals, mapped to explicit capability
+  bundles. No superuser identity and no global user number with authority.
+- Trusted login path with exclusive input and display ownership and a
+  user-verifiable transition. Without those, limit the profile to a trusted
+  console. Bootstrap unlocking must not require a session on the locked disk.
+- Session lock, expiry and revocation at logout. Distinguish withdrawn
+  admission from confirmed retirement of all delegated access.
+- Separate administrative roles, with two-person approval as a policy option.
+- Rate limits, credential storage in the key service and audit of each use.
+
 ### v1.2 - Stronger Driver Isolation
 
 - Driver services outside core kernel.
@@ -8866,6 +10048,29 @@ Keep these dependencies when expanding the post-1.0 tracks:
   unreachable.
 - Fail-closed policy for devices that cannot be reliably quiesced, reset, or
   fenced from DMA/interrupt delivery.
+
+### v1.2.1 - Isolated Network Service
+
+- Separate driver, protocol stack and application domains. A packet parser
+  never holds device or storage authority.
+- Reviewed protocol implementation, bounded buffers and state per peer, and
+  fuzzing of every parser before outside traffic is accepted.
+- Endpoint capabilities that name allowed peers, ports and direction. No
+  ambient network access.
+- Authenticated wall-clock time as a separate service. Wall time never drives
+  leases or revocation, which stay on the monotonic clock.
+- Secure channel through a reviewed implementation, following the
+  crypto-agility rules.
+
+### v1.2.2 - Mandatory Information-Flow Policy
+
+- Optional system policy above capabilities: labels on domains and objects
+  that a holder cannot override by granting a capability.
+- Enforce at grant, map, endpoint binding and object publication. Extend the
+  v0.48.7 tool to check allowed flows.
+- Declassification only through named, audited services.
+- Combine with the v0.44.7 profile and state the remaining covert channels.
+- Needed for multi-level use; ordinary systems can leave it disabled.
 
 ### v1.3 - aarch64 QEMU Preview
 
@@ -8988,6 +10193,21 @@ Keep these dependencies when expanding the post-1.0 tracks:
 - Explicit non-goal: network registry fetching, paid marketplace, and GUI store
   before the host model is proven.
 
+### v1.9.1 - Verified System Update And Recovery
+
+- Resolve independently versioned kernel, CPU driver, monitor and service
+  objects into a tested generation with signed metadata under v0.46.7.
+  Updating one component must not require rebuilding the others.
+- Keep a known-good set. Switch atomically, confirm health after boot and
+  return automatically when confirmation is missing.
+- Reject older vulnerable sets, using a hardware-backed counter where one is
+  available. The recovery path must not bypass this rule.
+- Rotate or revoke a compromised signing key without a new install.
+- Depends on durable storage from v1.1, the v1.9 generation model and a
+  validated boot chain. The v1.8 prototype alone is insufficient. Verify
+  every accepted recovery path against the same rollback floor; refuse
+  activation without a permitted recovery generation.
+
 ### v2.0 - Multi-Architecture Research Release
 
 - x86_64 QEMU stable.
@@ -8996,3 +10216,18 @@ Keep these dependencies when expanding the post-1.0 tracks:
 - Driver services mature.
 - Persistent object store.
 - AI advisory policy stable enough for controlled workloads.
+
+### v2.1 - Named Hardware Security Profile
+
+- Choose one or two exact machines and state every claim for those only.
+- Require verified and measured boot, enforced IOMMU and interrupt remapping,
+  current microcode, the v0.44.5 mitigations and the v0.44.7 isolation rules.
+- Repeat the applicable v0.37.14 bare-metal evidence, including core loss,
+  platform error handling and memory faults. AArch64 claims need physical
+  weak-memory evidence on that target, not results from an x86 machine.
+- Review firmware, management controllers and debug ports as part of the
+  attack surface.
+- Obtain an independent assessment of the named hardware, firmware,
+  configuration, threat model and evidence. Publish scope, limitations and
+  reassessment triggers. This is not general certification or a claim of
+  suitability for military deployment.

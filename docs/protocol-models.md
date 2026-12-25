@@ -308,7 +308,10 @@ sources and configurations as soon as the following candidate notes exist:
 
 The v0.37.1 row remains the start of the entire authority family. The Rust
 work is split across v0.37.1 through v0.37.1.7; that split does not postpone
-any existing model check.
+any existing model check. Likewise the storage work at v0.37.7.6 uses the
+existing FabricQueue specification before live integration at v0.37.8.
+Revoke applies from v0.37.9 through the integrated model at v0.37.9.5.
+These implementation dependencies do not change the validator table.
 
 This structural check does not replace execution. Rust trace refinement
-is a separate v0.37.12 gate.
+belongs to v0.37.12. Live fault traces are compared separately in v0.37.12.1.
