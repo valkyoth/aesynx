@@ -2585,6 +2585,10 @@ Deliverables:
 - Keep samples private to seeding, clear temporary buffers, expose only
   source status, and keep the deterministic counter path clearly labeled.
   Do not enable tokens before v0.37.0.9.
+- Before storing secret material, define a dedicated non-elidable erasure
+  contract for temporary and owned buffers on success, error and retirement.
+  Ordinary heap zeroing for reuse is not proof of secret erasure. Check the
+  optimized target implementation as well as observable host-side clearing.
 
 Verification:
 
@@ -2667,6 +2671,10 @@ Verification:
   `cargo xtask qemu-suite`. Inspect the ELF and compare redacted boot
   evidence. Check nested guards, early returns, wrong context, order
   inversion, unavailable controls and strict/general readback outcomes.
+- During development, compare the default QEMU profile with a supported
+  feature-rich profile such as TCG `-cpu max`. Record the flags actually
+  active and check the exception log for successful root readback before
+  the intended fault, with no failure markers. This is not a new CI job.
 
 Exit criteria:
 
@@ -2808,6 +2816,15 @@ Deliverables:
 - Mint registry, table and principal incarnations, enforce typed attenuation
   and require a live, owner-checked proof at the local operation boundary.
   Restrict root creation to bootstrap. Never export an unchecked shorthand.
+- Keep `LiveAuthorityView` local. For a remote home, design an explicit
+  owner request with a decision bound to the operation, or an owner-recorded
+  lease that revoke can fence. No remote registry borrow, blocking under a
+  local guard or trusting a cached epoch. Model this here; live transport
+  follows in v0.37.11.1.
+- Separate object incarnation from the 32-bit table slot generation.
+  Evaluate a wider object counter and independent retirement domains so
+  churn in one object cannot exhaust unrelated admission. Never restart a
+  counter under the same registry identity.
 - Keep the existing Grant and Edge model checks here. Implement the remaining
   contract in the numbered tags below. Test each rule at its first consumer
   and rerun the family scenarios with the integrated path in v0.37.1.7.
@@ -2817,6 +2834,8 @@ Verification:
 - Run `cargo test --locked --workspace` and `scripts/check-protocols.sh`.
   Exercise identical names in different domains, stale handles, slot reuse,
   rejected rights and the distinction between lookup and authorization.
+- Exercise independent object exhaustion, owner loss, revoke while a
+  decision is in flight and stale responses after registry replacement.
 
 Exit criteria:
 

@@ -25,12 +25,18 @@ pub fn ensure_revoke_authority(
         return Err(RevocationError::MissingRevokePermission);
     }
 
+    // Both the table sweep and epoch change affect the entire object.
+    if authority.base().is_some() || authority.range_len().is_some() {
+        return Err(RevocationError::ScopeTooNarrow);
+    }
+
     Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RevocationError {
     MissingRevokePermission,
+    ScopeTooNarrow,
     StaleAuthority,
     AuthorityRevoked,
     WrongObject,

@@ -294,8 +294,32 @@ fn registry_revocation_epoch_store_invalidates_stale_capabilities()
 #[test]
 fn registry_revocation_epoch_overflow_fails_without_mutation() -> Result<(), ObjectRegistryError> {
     let mut registry = ObjectRegistry::<1>::new();
-    let endpoint = registry
-        .create(ObjectCreate::endpoint(object_id(2), owner(0)).with_revocation_epoch(u64::MAX))?;
+    let request = ObjectCreate::endpoint(object_id(2), owner(0));
+    assert_eq!(
+        registry.create(request.with_revocation_epoch(u64::MAX)),
+        Err(ObjectRegistryError::EpochExhausted)
+    );
+    assert!(registry.is_empty());
+    let endpoint = registry.create(request.with_revocation_epoch(u64::MAX - 1))?;
+    let mut table = CapabilityTable::<1>::new();
+    let initial = mint(
+        &mut table,
+        endpoint.object_id(),
+        CapKind::Endpoint,
+        CapPerms::REVOKE,
+        endpoint.generation(),
+        endpoint.revocation_epoch(),
+    )?;
+    let authority = table
+        .get(initial)
+        .map_err(|_| ObjectRegistryError::ObjectNotFound)?;
+    assert_eq!(
+        registry.revoke_object_live(authority, endpoint.object_id()),
+        Ok(u64::MAX)
+    );
+
+    // Check a fresh authority at the final epoch, not just a stale token.
+    let endpoint = registry.get(endpoint.object_id())?;
     let mut table = CapabilityTable::<1>::new();
     let cap_id = mint(
         &mut table,

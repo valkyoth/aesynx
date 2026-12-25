@@ -73,6 +73,13 @@ impl<const CAPACITY: usize> ObjectRegistry<CAPACITY> {
     pub fn create(&mut self, request: ObjectCreate) -> Result<ObjectRecord, ObjectRegistryError> {
         validate_id(request.id)?;
         self.ensure_id_unused(request.id)?;
+        // Every admitted object must allow at least one revoke and deletion.
+        if self.generation_floor == u32::MAX {
+            return Err(ObjectRegistryError::GenerationExhausted);
+        }
+        if request.revocation_epoch == u64::MAX {
+            return Err(ObjectRegistryError::EpochExhausted);
+        }
         let slot = self
             .slots
             .iter_mut()
@@ -255,10 +262,11 @@ pub enum ObjectRegistryError {
     WrongCapabilityKind,
     StaleObjectGeneration,
     Revoked,
-    /// The object was deliberately left live because retiring its generation would
-    /// wrap the generation counter and could make stale capabilities valid
-    /// again. Operators should treat this as a registry-retirement signal.
+    /// The registry cannot admit another deletable generation. Retire it
+    /// after draining existing objects; never reset the floor in place.
     GenerationExhausted,
+    /// The requested initial epoch leaves no room for revocation.
+    EpochExhausted,
 }
 
 #[cfg(test)]
@@ -266,20 +274,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exhausted_generation_leaves_the_record_live_and_does_not_wrap()
-    -> Result<(), ObjectRegistryError> {
-        let mut registry = ObjectRegistry::<1>::new();
-        registry.generation_floor = u32::MAX - 1;
-        let request = ObjectCreate::memory(ObjectId::new(1), CoreId::new(0));
-        let old = registry.create(request)?;
-        registry.delete(old.object_id())?;
-        let last = registry.create(request)?;
-        assert_eq!(last.generation(), u32::MAX);
+    fn terminal_record_cannot_wrap_even_if_admission_was_bypassed() {
+        let id = ObjectId::new(1);
+        let record = ObjectRecord::new(id, ObjectType::Queue, CoreId::new(0), u32::MAX, 0);
+        let mut registry = ObjectRegistry {
+            slots: [Some(record)],
+            generation_floor: u32::MAX,
+        };
         assert_eq!(
-            registry.delete(last.object_id()),
+            registry.delete(id),
             Err(ObjectRegistryError::GenerationExhausted)
         );
-        assert_eq!(registry.get(last.object_id())?, last);
+        assert_eq!(registry.get(id), Ok(record));
+        assert_eq!(registry.generation_floor, u32::MAX);
+    }
+
+    #[test]
+    fn exhausted_floor_blocks_all_new_ids_but_existing_objects_can_drain()
+    -> Result<(), ObjectRegistryError> {
+        let mut registry = ObjectRegistry::<2>::new();
+        let older = registry.create(ObjectCreate::queue(ObjectId::new(2), CoreId::new(0)))?;
+        registry.generation_floor = u32::MAX - 1;
+        let request = ObjectCreate::memory(ObjectId::new(1), CoreId::new(0));
+        let last = registry.create(request)?;
+        assert_eq!(last.generation(), u32::MAX - 1);
+        assert_eq!(registry.delete(last.object_id())?, last);
+        assert_eq!(
+            registry.create(request),
+            Err(ObjectRegistryError::GenerationExhausted)
+        );
+        assert_eq!(registry.len(), 1);
+        assert_eq!(registry.delete(older.object_id())?, older);
+        assert_eq!(
+            registry.create(ObjectCreate::endpoint(ObjectId::new(3), CoreId::new(0))),
+            Err(ObjectRegistryError::GenerationExhausted)
+        );
+        assert!(registry.is_empty());
         assert_eq!(registry.generation_floor, u32::MAX);
         Ok(())
     }

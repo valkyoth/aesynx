@@ -12,8 +12,10 @@ use super::stats::KernelHeapError;
 // `Layout` supplied by `GlobalAlloc::dealloc`.
 unsafe impl GlobalAlloc for KernelHeapAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        self.allocate_checked(layout)
-            .unwrap_or(core::ptr::null_mut())
+        match global_allocation(self.allocate_checked(layout)) {
+            Ok(ptr) => ptr,
+            Err(error) => fail_stop_heap_corruption(error),
+        }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -26,6 +28,16 @@ unsafe impl GlobalAlloc for KernelHeapAllocator {
         {
             fail_stop_heap_corruption(error);
         }
+    }
+}
+
+// GlobalAlloc has only a null return for recoverable allocation failures.
+// Keep metadata corruption distinct so callers cannot retry on a damaged heap.
+fn global_allocation(result: Result<*mut u8, KernelHeapError>) -> Result<*mut u8, KernelHeapError> {
+    match result {
+        Ok(ptr) => Ok(ptr),
+        Err(KernelHeapError::CorruptFreeList) => Err(KernelHeapError::CorruptFreeList),
+        Err(_) => Ok(core::ptr::null_mut()),
     }
 }
 
@@ -42,5 +54,29 @@ fn fail_stop_heap_corruption(error: KernelHeapError) -> ! {
         loop {
             core::hint::spin_loop();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allocation_corruption_is_fatal_not_an_oom() {
+        let mut byte = 0u8;
+        let ptr = core::ptr::from_mut(&mut byte);
+        assert_eq!(global_allocation(Ok(ptr)), Ok(ptr));
+        for error in [
+            KernelHeapError::OutOfMemory,
+            KernelHeapError::NotInitialized,
+            KernelHeapError::InvalidLayout,
+            KernelHeapError::ReentrantLock,
+        ] {
+            assert_eq!(global_allocation(Err(error)), Ok(core::ptr::null_mut()));
+        }
+        assert_eq!(
+            global_allocation(Err(KernelHeapError::CorruptFreeList)),
+            Err(KernelHeapError::CorruptFreeList)
+        );
     }
 }

@@ -43,10 +43,10 @@ fn pairwise_queue_rejects_loopback_pairs() {
     let root =
         ValidatedCoreId::new(CoreId::new(0), &live).map_err(|_| FabricError::UnexpectedMessage);
 
-    assert_eq!(
+    assert!(matches!(
         root.and_then(|root| PairwiseSpscQueue::<1>::new(root, root)),
         Err(FabricError::LoopbackPair)
-    );
+    ));
 }
 
 #[test]
@@ -77,8 +77,8 @@ fn ping_pong_backpressure_drains_generic_capacity() -> Result<(), FabricError> {
 
     assert!(report.backpressure_ok);
     assert_eq!(report.backpressure_events, 2);
-    assert_eq!(fabric.root_to_peer.len(), 0);
-    assert_eq!(fabric.peer_to_root.len(), 0);
+    assert_eq!(fabric.root_to_peer.len(root.get())?, 0);
+    assert_eq!(fabric.peer_to_root.len(peer.get())?, 0);
 
     Ok(())
 }
@@ -89,6 +89,32 @@ fn endpoints() -> Result<(ValidatedCoreId, ValidatedCoreId), FabricError> {
             .map_err(|_| FabricError::UnexpectedMessage)
     };
     Ok((core(0)?, core(1)?))
+}
+
+#[test]
+fn occupancy_is_endpoint_only_and_debug_is_content_independent() -> Result<(), FabricError> {
+    let (root, peer) = endpoints()?;
+    let other = CoreId::new(2);
+    let mut queue = PairwiseSpscQueue::<1>::new(root, peer)?;
+    let empty_debug = alloc::format!("{queue:?}");
+    let grant = message_with_seq(42, root, peer, MessageKind::GrantCap, None);
+    for len in [0, 1] {
+        if len == 1 {
+            queue.push(root.get(), grant)?;
+        }
+        for endpoint in [root.get(), peer.get()] {
+            assert_eq!(queue.len(endpoint)?, len);
+            assert_eq!(queue.is_empty(endpoint)?, len == 0);
+            assert_eq!(queue.is_full(endpoint)?, len == 1);
+        }
+        assert_eq!(queue.len(other), Err(FabricError::RouteMismatch));
+        assert_eq!(queue.is_empty(other), Err(FabricError::RouteMismatch));
+        assert_eq!(queue.is_full(other), Err(FabricError::RouteMismatch));
+        assert_eq!(alloc::format!("{queue:?}"), empty_debug);
+    }
+    assert_eq!(queue.pop(peer.get())?.into_value(), grant);
+    assert_eq!(queue.pop(peer.get()), Err(FabricError::Empty));
+    Ok(())
 }
 
 #[test]
@@ -110,7 +136,7 @@ fn rejected_operations_preserve_the_queue_and_sequence() -> Result<(), FabricErr
             Err(FabricError::RouteMismatch)
         );
     }
-    assert!(queue.is_empty());
+    assert!(queue.is_empty(root.get())?);
     push_message(&mut queue, &mut seq, root, peer, MessageKind::Ping, None)?;
     assert_eq!(seq, 5);
     assert_eq!(
@@ -120,7 +146,7 @@ fn rejected_operations_preserve_the_queue_and_sequence() -> Result<(), FabricErr
     assert_eq!(seq, 5);
     assert_eq!(queue.pop(root.get()), Err(FabricError::ConsumerMismatch));
     assert_eq!(queue.pop(peer.get())?.into_value(), ping);
-    assert!(queue.is_empty());
+    assert!(queue.is_empty(peer.get())?);
     Ok(())
 }
 
@@ -134,7 +160,7 @@ fn exhausted_sequence_never_publishes_an_entry() -> Result<(), FabricError> {
         Err(FabricError::SequenceOverflow)
     );
     assert_eq!(seq, u64::MAX);
-    assert!(queue.is_empty());
+    assert!(queue.is_empty(root.get())?);
     Ok(())
 }
 
@@ -148,7 +174,7 @@ fn ping_pong_checks_both_directions_before_starting_a_round() -> Result<(), Fabr
         assert_eq!(pair.run_once(), Err(FabricError::SequenceOverflow));
         assert_eq!(pair.next_seq, seq);
         assert_eq!(pair.backpressure_events, events);
-        assert!(pair.root_to_peer.is_empty() && pair.peer_to_root.is_empty());
+        assert!(pair.root_to_peer.is_empty(root.get())? && pair.peer_to_root.is_empty(peer.get())?);
     }
 
     let mut pair = CorePairPingPong::<2>::new(root, peer)?;
@@ -160,6 +186,6 @@ fn ping_pong_checks_both_directions_before_starting_a_round() -> Result<(), Fabr
     assert_eq!(pair.next_seq, u64::MAX);
     assert_eq!(report.backpressure_events, u64::MAX);
     assert_eq!(pair.run_once(), Err(FabricError::SequenceOverflow));
-    assert!(pair.root_to_peer.is_empty() && pair.peer_to_root.is_empty());
+    assert!(pair.root_to_peer.is_empty(root.get())? && pair.peer_to_root.is_empty(peer.get())?);
     Ok(())
 }

@@ -224,9 +224,9 @@ Location: crates/aesynx-kernel/src/kernel_heap/global_alloc.rs
 Status: active candidate in v0.32
 Purpose: adapt the checked kernel heap to Rust's global allocator ABI without making allocator corruption silent
 Preconditions: called only through Rust allocation APIs after `KernelHeapAllocator` has been initialized on the single-core boot path
-Unsafe operation: implements `GlobalAlloc` for `KernelHeapAllocator`, translating null-on-allocation-failure and ABI-provided deallocation requests into checked allocator operations
-Safety argument: allocation delegates to `allocate_checked`; deallocation delegates to `deallocate_checked`; invalid free, double free, and corrupt free-list results are treated as fail-stop heap corruption in production instead of being silently discarded by the `GlobalAlloc::dealloc` ABI; the x86_64-none path emits only the redacted allocator error kind before halting
-Tests/evidence: cargo test -p aesynx-kernel kernel_heap covers checked allocator rejection paths; cargo check -p aesynx-kernel --target x86_64-unknown-none compiles the target fail-stop path; scripts/checks.sh tracks this file in the unsafe inventory
+Unsafe operation: implements `GlobalAlloc` for `KernelHeapAllocator`, using checked allocation and deallocation with null for ordinary allocation failure
+Safety argument: allocation delegates to `allocate_checked` and halts on corrupt metadata instead of returning null; deallocation delegates to `deallocate_checked` and halts on invalid free, double free, reentrant lock or corrupt metadata; the x86_64-none path emits only the redacted allocator error kind before halting
+Tests/evidence: cargo test -p aesynx-kernel kernel_heap covers checked allocator rejection paths and the allocation corruption versus exhaustion decision; cargo check -p aesynx-kernel --target x86_64-unknown-none compiles the target fail-stop path; scripts/checks.sh tracks this file in the unsafe inventory
 Limitations: the standard `GlobalAlloc` ABI still cannot return deallocation errors to callers, so fatal heap-integrity errors halt rather than recover
 ```
 

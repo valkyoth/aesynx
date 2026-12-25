@@ -1,6 +1,59 @@
 use super::*;
 
 #[test]
+fn bounded_revoke_cannot_sweep_the_table_or_change_the_registry() -> Result<(), &'static str> {
+    use aesynx_abi::VirtAddr;
+    use aesynx_cap::{CapTableError, DeriveRequest, ObjectBoundedRange};
+
+    let mut registry = ObjectRegistry::<1>::new();
+    let id = object_id(1);
+    let record = registry
+        .create(ObjectCreate::memory(id, owner(0)))
+        .map_err(|_| "create")?;
+    let mut table = CapabilityTable::<2>::new();
+    let root = mint(
+        &mut table,
+        id,
+        CapKind::Memory,
+        CapPerms::DERIVE.union(CapPerms::REVOKE),
+        record.generation(),
+        record.revocation_epoch(),
+    )
+    .map_err(|_| "mint")?;
+    let range =
+        ObjectBoundedRange::new_within_extent(VirtAddr::new(16), 16, VirtAddr::new(0), 4096)
+            .map_err(|_| "range")?;
+    let child = table
+        .derive_with_audit(
+            root,
+            DeriveRequest::bounded(CapPerms::REVOKE, PrincipalId::new(7), range),
+            &registry,
+            &mut MintAudit::default(),
+        )
+        .map_err(|_| "derive")?;
+    let mut audit = MintAudit::default();
+    for target in [root, child] {
+        assert_eq!(
+            table.revoke_with_audit(child, target, &registry, &mut audit),
+            Err(CapTableError::Revoke(RevocationError::ScopeTooNarrow))
+        );
+    }
+    assert!(audit.0.is_none());
+    assert_eq!(table.occupied_slots(), 2);
+    let cap = table.get(child).map_err(|_| "child")?;
+    assert_eq!(
+        registry.revoke_object_live(cap, id),
+        Err(RevocationError::ScopeTooNarrow)
+    );
+    assert_eq!(registry.get(id), Ok(record));
+    assert_eq!(
+        table.revoke_with_audit(root, child, &registry, &mut audit),
+        Ok(2)
+    );
+    Ok(())
+}
+
+#[test]
 fn registry_requires_object_and_revoke_permission() -> Result<(), ObjectRegistryError> {
     let mut registry = ObjectRegistry::<2>::new();
     let first = registry.create(ObjectCreate::endpoint(object_id(1), owner(0)))?;

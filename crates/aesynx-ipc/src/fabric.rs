@@ -1,3 +1,4 @@
+use core::fmt;
 use core::sync::atomic::Ordering;
 
 use aesynx_abi::{CoreId, MessageId};
@@ -36,19 +37,31 @@ struct PublishedFabricMessage {
     publish_ordering: Ordering,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Sequential SPSC model. Caller IDs are supplied by the kernel, not
+/// authenticated here. Ordering evidence does not synchronize live CPUs.
+/// A pending message must not be duplicated by copying its queue.
+///
+/// ```compile_fail
+/// fn duplicate(queue: &aesynx_ipc::PairwiseSpscQueue<1>) -> aesynx_ipc::PairwiseSpscQueue<1> {
+///     queue.clone()
+/// }
+/// ```
 pub struct PairwiseSpscQueue<const CAPACITY: usize> {
-    // Sequential single-producer/single-consumer model only.
-    // A live multicore ring must replace the plain indices with
-    // architecture-backed atomic slot ownership and cache-line layout rules.
-    // Copy is model-only here because no sequence allocator lives in this type;
-    // live shared-memory rings must become linear ownership objects.
     producer_core: CoreId,
     consumer_core: CoreId,
     slots: [Option<PublishedFabricMessage>; CAPACITY],
     head: usize,
     tail: usize,
     len: usize,
+}
+
+impl<const CAPACITY: usize> fmt::Debug for PairwiseSpscQueue<CAPACITY> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PairwiseSpscQueue")
+            .field("capacity", &CAPACITY)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<const CAPACITY: usize> PairwiseSpscQueue<CAPACITY> {
@@ -78,7 +91,7 @@ impl<const CAPACITY: usize> PairwiseSpscQueue<CAPACITY> {
         self.require_producer(caller)?;
         self.require_message_route(message)?;
 
-        if self.is_full() {
+        if self.is_full(caller)? {
             return Err(FabricError::Backpressure);
         }
 
@@ -95,7 +108,7 @@ impl<const CAPACITY: usize> PairwiseSpscQueue<CAPACITY> {
     pub fn pop(&mut self, caller: CoreId) -> Result<ObservedEntry<FabricMessage>, FabricError> {
         self.require_consumer(caller)?;
 
-        if self.is_empty() {
+        if self.is_empty(caller)? {
             return Err(FabricError::Empty);
         }
 
@@ -124,19 +137,19 @@ impl<const CAPACITY: usize> PairwiseSpscQueue<CAPACITY> {
         self.consumer_core
     }
 
-    #[must_use]
-    pub const fn len(&self) -> usize {
-        self.len
+    pub const fn len(&self, caller: CoreId) -> Result<usize, FabricError> {
+        if caller.get() != self.producer_core.get() && caller.get() != self.consumer_core.get() {
+            return Err(FabricError::RouteMismatch);
+        }
+        Ok(self.len)
     }
 
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.len == 0
+    pub fn is_empty(&self, caller: CoreId) -> Result<bool, FabricError> {
+        Ok(self.len(caller)? == 0)
     }
 
-    #[must_use]
-    pub const fn is_full(&self) -> bool {
-        self.len == CAPACITY
+    pub fn is_full(&self, caller: CoreId) -> Result<bool, FabricError> {
+        Ok(self.len(caller)? == CAPACITY)
     }
 
     const fn require_producer(&self, caller: CoreId) -> Result<(), FabricError> {
@@ -180,7 +193,7 @@ impl<const CAPACITY: usize> PairwiseSpscQueue<CAPACITY> {
 ///     pair.clone()
 /// }
 /// ```
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct CorePairPingPong<const CAPACITY: usize> {
     root_core: ValidatedCoreId,
     peer_core: ValidatedCoreId,
@@ -339,7 +352,7 @@ fn prove_backpressure_on<const CAPACITY: usize>(
     dst: ValidatedCoreId,
 ) -> Result<bool, FabricError> {
     let mut enqueued = 0usize;
-    while !queue.is_full() {
+    while !queue.is_full(src.get())? {
         let _ = push_message(queue, next_seq, src, dst, MessageKind::Ping, None)?;
         enqueued += 1;
     }
