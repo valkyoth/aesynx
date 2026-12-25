@@ -6,10 +6,11 @@ lands.
 
 ## Current Candidate
 
-- [v0.37.0.1 - Protocol Specification Gate](v0.37.0.1-rc.md)
+- [v0.37.0.2 - Historical Implementation Corrections](v0.37.0.2-rc.md)
 
 ## History
 
+- [v0.37.0.1 - Protocol Specification Gate](v0.37.0.1-rc.md)
 - [v0.37.0 - Capability Grant Over IPC](v0.37.0-rc.md)
 - [v0.36.0 - Core-to-Core Ping/Pong](v0.36.0-rc.md)
 - [v0.35.5 - AP Startup Dispatch Token](v0.35.5-rc.md)

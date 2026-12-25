@@ -1497,6 +1497,12 @@ Do not start with preemption.
 
 ## 12. AMP/Multikernel Ownership On SMP Hardware
 
+The [implementation sequence before v0.37.1](RELEASE_PLAN.md#closing-the-published-release-gaps)
+finishes the bootstrap requirements in dependency order. A modeled four-core
+topology is not proof of AP execution. First verify owned memory, firmware
+inventory and per-core resources; then demonstrate one real AP and finally
+four processors. Keep ordinary IPC sequential until the later fabric work.
+
 Aesynx should treat "SMP" as a hardware bring-up mechanism, not as the final
 kernel architecture. On x86_64, additional cores are started through SMP/APIC
 machinery because that is how the platform works. After a core is online,

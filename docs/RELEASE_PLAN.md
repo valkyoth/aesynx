@@ -2,6 +2,11 @@
 
 Status: planning document
 
+For planned versus delivered behavior, see the
+[tag-by-tag review through v0.37.0.1](release-retrospective.md). Numbers are
+not a completion checklist: v0.18.2 and v0.35.4.1 were added later and have no
+corresponding tags in that range.
+
 This release plan is intentionally granular. The project is an operating system, so each tag should represent a small, testable step. 1.0 is the QEMU version, not a general-purpose production OS.
 
 Naming rule: `Aesynx` is the project, kernel, and system name.
@@ -11,7 +16,7 @@ The plan uses semantic version-like tags:
 ```text
 v0.N.0      milestone release
 v0.N.P      patch/fix release for milestone N
-v0.N.P.G    numbered gate after v0.N.P, starting at G = 1 (e.g. v0.37.0.1)
+v0.N.P.G    numbered follow-up after v0.N.P, starting at G = 1 (e.g. v0.37.0.1)
 v1.0.0      QEMU research OS release
 ```
 
@@ -875,6 +880,12 @@ Exit criteria:
 
 ### v0.16.2 - Kernel-Owned Address Space Activation
 
+Delivery note: The tag switched to a linker-reserved four-page arena. The
+bitmap allocation was a separate exercise, not the backing of the live tables.
+The follow-up review bound export to the checked image and moved the fault
+smoke past the switch. Live allocator-backed page tables are scheduled for
+v0.37.0.4 and v0.37.0.5. Shared mappings remain v0.37.10 work.
+
 Goal:
 
 Turn the v0.16 kernel mapping policy from a verified model into the active
@@ -1132,6 +1143,9 @@ Exit criteria:
   anti-confusion, anti-replay, or attacker-unpredictable.
 
 ### v0.18.2 - DRBG Implementation And Token Readiness
+
+Schedule: untagged requirements, planned for v0.37.0.8 and
+v0.37.0.9. The success example below needs an approved seeded profile.
 
 Goal:
 
@@ -1946,6 +1960,13 @@ Non-goals:
 
 ### v0.35.4 - Multi-Domain Hardening Blockers
 
+Delivery note: The [tag](releases/v0.35.4-rc.md) delivered the speculative
+control portion, not the entire list below. CPUID detection is not a hardware
+sample test. v0.37.0.8 and v0.37.0.9 carry the v0.18.2 entropy work; v0.37.0.10 covers
+the image and IRQ contracts. KASLR activation is v0.44.6 work.
+Removing unaudited insertion after v0.37.0.1 does not implement the
+registry-issued mint authority planned for v0.37.1.
+
 Goal:
 
 Close the hardening gaps that must not be carried into multi-domain execution,
@@ -2002,6 +2023,9 @@ Exit criteria:
 
 ### v0.35.4.1 - Firmware Topology Normalization
 
+Schedule: untagged requirements, planned for v0.37.0.6 (parser)
+and v0.37.0.7 (integration). This is not a request for a retroactive tag.
+
 Goal:
 
 Treat ACPI/MADT and related firmware topology data as hostile-shaped input
@@ -2042,6 +2066,15 @@ Exit criteria:
   with explicit non-claims for any firmware topology feature not yet parsed.
 
 ### v0.35.5 - x86_64 QEMU AP Startup
+
+Delivery note: **The hardware goal below is still open.** The
+[published tag](releases/v0.35.5-rc.md) delivered the dispatch-token model
+and verified that shared bootstrap descriptors block dispatch. It emitted
+`multicore-topology=ok`, not `multicore-boot=ok`. The latter remains a target,
+not evidence. Firmware normalization (v0.35.4.1), real AP launch and arrival,
+per-core descriptors and guarded stacks, and timeout handling are still
+needed. See v0.37.0.6, v0.37.0.7 and v0.37.0.10 through v0.37.0.13.
+Live queues remain v0.37.8; restart and hotplug remain v0.37.11.
 
 Goal:
 
@@ -2164,6 +2197,11 @@ Non-goals:
 
 ### v0.37.0 - Capability Grant Over IPC
 
+Delivery note: The tag exercised two tables and a pairwise queue on the
+bootstrap CPU. The grant was installed before notification. Transactional
+grant publication (v0.37.1), concurrent delivery (v0.37.8) and strong
+revocation (v0.37.9) are not implied by this smoke.
+
 Goal:
 
 Transfer authority across cores.
@@ -2233,7 +2271,463 @@ Exit criteria:
 - Live authority, queue, revocation, and AP-fencing work has a formal
   executable contract before implementation detail dominates the design.
 
+### Closing The Published Release Gaps
+
+The [retrospective](release-retrospective.md) distinguishes a missed
+deliverable from a later design goal. Complete v0.37.0.2 through v0.37.0.13 in
+order **before starting v0.37.1**. Only v0.37.0.2 is a candidate. The rest are
+planned, not implemented or released. Keep the existing per-version review,
+CI and tag process. The verification below describes how to demonstrate each
+change during development; it does not add jobs or steps to the release gate.
+
+| Earlier work | Completion version | What still needs evidence |
+| --- | --- | --- |
+| v0.1.0 through v0.37.0.1 | v0.37.0.2 | Corrections with reproductions, tests and a record of unchanged behavior |
+| v0.22, v0.33, v0.37.0 | v0.37.0.3 | Local revocation audit and scheduler fallback equivalence |
+| v0.14 through v0.16.3 | v0.37.0.4, v0.37.0.5 | Allocation and lifetime of the actual active tables; protected BSP stack |
+| Untagged v0.35.4.1 | v0.37.0.6, v0.37.0.7 | Host normalization, then actual boot-owned hardware inventory |
+| v0.18.1, untagged v0.18.2 and v0.35.4 | v0.37.0.8, v0.37.0.9 | Hardware sampling, source policy, tested generator and explicit readiness |
+| v0.5, v0.16.3, v0.33.1 and v0.35.4 | v0.37.0.10 | Static image evidence, strict profiles, real interrupt state and descriptor rules |
+| v0.34 through v0.35.5 | v0.37.0.11 through v0.37.0.13 | Private resources, one real AP, then four executing CPU roles and failure handling |
+
+The two untagged sections retain their full requirements for reference.
+Deliver them under the forward numbers here, not as retroactive tags. If a
+demonstration fails, keep the version open rather than silently redefining
+its goal or claiming a later version implemented it. Expectations explicitly
+deferred in the original plans stay with their owners: no general-purpose
+userspace, hardware-backed service queues, distributed authority, restart or
+production KASLR is required of these corrections.
+
+### v0.37.0.2 - Historical Implementation Corrections
+
+Goal:
+
+Correct discrepancies reproduced in the published baseline without changing
+the architecture, creating new release tooling or enabling AP execution.
+
+Deliverables:
+
+- Record the 49-tag comparison separately from the original release notes.
+  Restore the optional nightly target library probe; stable boots still use
+  the built-in target.
+- Share Limine validation with host tests, exercise memory boundaries against
+  a reference, require a checked mapping image and read back installed entries,
+  paging controls and the selected root. Test the intended fault after CR3.
+- Bound the timer smoke independently of incoming ticks. Keep serial work out
+  of IRQ0 and use checked full-precision time conversion.
+- Retain heap pointer provenance and stable host backing. Replace free-block
+  list walks with bounded occupancy metadata and validate runs before release.
+- Correct slot/object generation handling, registry revocation freshness,
+  audited root creation, queue ownership, ping/pong sequence commit and
+  duplicate task admission. Export real ring samples, bound trace reads and
+  align migration cost with the policy input range.
+
+Verification:
+
+- Run `cargo test --locked --workspace` in debug and release profiles and
+  `cargo xtask qemu-suite`. Check the normal trace with `cargo xtask trace-decode`.
+- Check time conversion at the integer limits, a timer with no ticks, sealed
+  paging export, the intended fault, heap reuse, stale IDs, denied operations,
+  unchanged state on rejected admissions and the existing schema fixtures.
+  The historical replay and optional Miri checks are one-off review evidence.
+
+Exit criteria:
+
+- The [candidate notes](releases/v0.37.0.2-rc.md) identify behavior and API
+  changes. No claim of dynamic table allocation, live APs or atomic transfer.
+  Hand off for the normal independent pentest before tagging.
+
+### v0.37.0.3 - Local Decision And Revocation Evidence
+
+Goal:
+
+Demonstrate the two remaining local integration claims without conflating
+scheduler advice with dispatch or a registry epoch change with a table edit.
+
+Deliverables:
+
+- Exercise a disabled advisor and the original local round-robin policy on
+  identical runnable, yield, timer-sleep, wake, empty and full-queue inputs.
+  Use the real executor for both paths; an identical selected core alone is
+  insufficient. Keep the advisor out of task ownership and queue mutation.
+- Distinguish an audited registry epoch change from a table-local revoke and
+  a notification. Validate live authority and preflight the epoch before
+  committing a redacted audit record and the matching state change. Rejection
+  or a full sink cannot advance the epoch or produce a success record.
+- Check routing with a validated live destination before any queue selection.
+  Track a rejected notification separately from the authoritative local
+  decision; no claim that message delivery is the grant commit point.
+
+Verification:
+
+- Run `cargo test -p aesynx-kernel -p aesynx-sched -p aesynx-object -p aesynx-ipc`
+  and `cargo xtask qemu`. Compare complete decision traces, reasons and task
+  ownership, not two copies of the policy's output.
+- Verify exactly one accepted epoch change and matching event, stale, denied,
+  exhausted and audit-full outcomes, resolution in both tables and notification
+  backpressure. Keep task and capability values out of the public trace.
+
+Exit criteria:
+
+- The fallback preserves observed dispatch order. Every successful local
+  registry revocation is attributable. Transactional grants and trusted
+  caller identities remain v0.37.1 work. Hand off for the normal pentest.
+
+### v0.37.0.4 - Bootstrap Frame Ownership
+
+Goal:
+
+Replace the independent allocation rehearsal with a checked source of frames
+that can safely back the early hardware image.
+
+Deliverables:
+
+- Derive a bounded pool from normalized, fully usable frames. Exclude the
+  kernel image, boot data, live translation structures, stacks, reserved
+  regions, devices and retained firmware input. Never infer ownership from
+  physical availability or an accessible direct mapping alone.
+- Reserve a complete table set before writing it. Keep non-duplicable
+  reservations, explicit per-frame physical identity, a bounded writable
+  bootstrap view and a zero-before-publication obligation. Roll back unused
+  reservations as a unit. Published frames cannot re-enter the free set.
+- Size the frame index from the bootstrap layout. Separate the bounded boot
+  case from address-space hot paths. Verify coverage, uniqueness, capacity
+  and alias permissions at the actual target size, not only a four-table demo.
+
+Verification:
+
+- Run `cargo test -p aesynx-mm -p aesynx-boot -p aesynx-kernel` and
+  `cargo xtask qemu`. Exercise sparse maps, partial frames, overlapping
+  reservations, capacity exhaustion, noncontiguous pools, zeroing and
+  rollback at each reservation boundary. Compare remaining ownership with
+  the original map. The active root remains unchanged in this step.
+
+Exit criteria:
+
+- A boot-owned reservation can back the complete image without borrowing a
+  Limine-owned or already active page. Hand off for the normal pentest.
+
+### v0.37.0.5 - Allocated Active Tables And Guarded Bootstrap Stack
+
+Goal:
+
+Install the v0.37.0.4 frames themselves and verify which stack and mappings
+the bootstrap processor (BSP) actually uses.
+
+Deliverables:
+
+- Encode each checked child reference using its reserved physical frame;
+  inspect installed entries independently of the model. Bind the consumed
+  install handle to the reservation and checked image. Fail before switching
+  on missing ownership, an alias, failed zeroing or a mismatched write.
+- Use a kernel-owned bounded stack as early as the handoff permits. Identify
+  the exact interval on Limine's inherited stack. Ensure every Aesynx-owned
+  boot/activation stack and double-fault stack has its own unmapped lower
+  guard under the new root, including through alternate aliases.
+- Verify NXE/WP, CR3, stack range, section permissions and guard absence after
+  switching. Seal or remove temporary writable views; retain ownership until
+  a later explicit retirement. Do not retain an unvalidated static fallback.
+
+Verification:
+
+- Run `cargo test -p aesynx-mm -p aesynx-arch-x86_64 -p aesynx-kernel` and
+  `cargo xtask qemu-suite`. Check noncontiguous child encodings, wrong-root
+  rejection, interrupted construction and last-frame exhaustion.
+- Demonstrate a controlled post-switch guard fault separately from the null
+  fault. Verify the expected instruction, fault class and stack, and that
+  no unintended fault can pass as a successful boot. Log no addresses.
+
+Exit criteria:
+
+- Live CR3 resolves to the retained allocator reservation, not the rehearsal
+  arena. Normal boot and intentional faults agree on protection and stack
+  ownership. Hand off for the normal pentest.
+
+### v0.37.0.6 - Firmware Topology Parser
+
+Goal:
+
+Implement the pure parsing portion of the untagged v0.35.4.1 requirements
+with no firmware pointer dereferences in the parser.
+
+Deliverables:
+
+- Process bounded byte views for RSDP, RSDT/XSDT and MADT. Check revision,
+  checksum, entry size, table length, address arithmetic and reference bounds.
+  Bound table counts, total copied bytes and MADT records. Unknown skippable
+  records must advance by a checked length.
+- Normalize enabled and disabled local APIC/x2APIC entries, BSP identity,
+  local NMI, interrupt overrides and APIC-base decisions. Reject missing,
+  duplicate or conflicting identities. Keep hardware IDs distinct from dense
+  Aesynx core indices and support sparse hardware IDs.
+- Validate SRAT/SLIT consistency before accepting any locality hint; otherwise
+  expose locality as unavailable. Copy only typed values into the result.
+  Do not dispatch processors from a host fixture.
+
+Verification:
+
+- Run `cargo test -p aesynx-boot` and the parser's development fuzz harness.
+  Include independent reference fixtures, all header and entry truncations,
+  checksum errors, overflow, zero-length records, disabled BSP, duplicate IDs
+  and unknown records between valid ones. Compare permutations that preserve
+  semantics and retain minimal regression fixtures.
+
+Exit criteria:
+
+- The result is a bounded, owned inventory or a typed error with no partially
+  accepted topology. Hand off for the normal pentest.
+
+### v0.37.0.7 - Boot-Owned CPU Inventory
+
+Goal:
+
+Replace the bootstrap smoke's synthetic CPU list with normalized QEMU data.
+
+Deliverables:
+
+- Establish the address domain and provenance of the Limine RSDP for the
+  supported revision. Validate each referenced physical extent against the
+  retained memory map, use bounded temporary read-only views, and take a
+  consistent owned copy before parsing. Finish capture before retiring the
+  boot mappings; the active root need not preserve a firmware direct map.
+  Do not retain or later re-read raw pointers for topology decisions.
+- Identify the executing BSP using architectural evidence. Reconcile CPU
+  counts, APIC modes and active IDs with parser output. Keep configured
+  capacity, discovered, enabled, staged, online and assigned counts distinct.
+- Feed only the owned inventory into topology construction and preflight.
+  Missing, inconsistent or over-capacity input cannot fall back to invented
+  APs. A permitted BSP-only mode must say why AP startup is unavailable.
+
+Verification:
+
+- Run `cargo test -p aesynx-boot -p aesynx-core -p aesynx-kernel` and
+  `cargo xtask qemu`. Compare one-, two- and four-vCPU development runs
+  against their configurations. Exercise missing tables, inconsistent IDs
+  and mutation of the original bytes after capture on the host.
+
+Exit criteria:
+
+- Startup consumes the real inventory. Discovery alone puts no AP online.
+  This completes the v0.35.4.1 scope. Hand off for the normal pentest.
+
+### v0.37.0.8 - Early Entropy Source Health
+
+Goal:
+
+Replace feature-only readiness evidence with bounded runtime sampling while
+keeping raw hardware output unavailable to token consumers.
+
+Deliverables:
+
+- Gate x86_64 seed instructions on CPU support. Treat unavailable instructions,
+  unsuccessful reads, exhausted retries, repeated and stuck samples separately.
+  Isolate architecture operations from the testable source policy.
+- Specify which independent inputs and health evidence are required for an
+  approved seed. Do not count two instruction names as independent sources.
+  A VM or CPU feature bit alone is not evidence of unpredictability.
+- Keep samples private to seeding, clear temporary buffers, expose only
+  source status, and keep the deterministic counter path clearly labeled.
+  Do not enable tokens before v0.37.0.9.
+
+Verification:
+
+- Run `cargo test -p aesynx-entropy -p aesynx-arch-x86_64 -p aesynx-kernel`
+  and `cargo xtask qemu`. Replay deterministic success, failure, stuck and
+  retry-bound cases. Check feature-present and feature-absent VM profiles,
+  redaction, and a false token-ready flag in both.
+
+Exit criteria:
+
+- Source health comes from actual observations, not synthetic success in a
+  production path. Hand off for the normal pentest.
+
+### v0.37.0.9 - Generator Lifecycle And Token Readiness
+
+Goal:
+
+Finish the untagged v0.18.2 contract without treating boot-local identity as
+a secret or manufacturing a positive result on an unseeded machine.
+
+Deliverables:
+
+- Select a reviewed, established no_std generator and document the choice,
+  source assumptions, dependency decision and supported deployment profiles.
+  No custom cryptographic construction. Keep the existing dependency policy.
+- Implement startup and known-answer tests, initial seed admission, bounded
+  request and reseed limits, checked counters, domain-separated per-core
+  streams and explicit output gating. No output on required reseed failure.
+- Keep generator state single-owner, non-copyable and excluded from migration
+  and snapshots. Define state erasure, backtracking protection, teardown,
+  restart, resume and clone behavior. Require fresh evidence where a previous
+  stream could repeat. Distinguish machine sessions from local generations.
+
+Verification:
+
+- Run `cargo test -p aesynx-entropy -p aesynx-kernel` and `cargo xtask qemu`.
+  Exercise known answers, stream separation, missing source, initialization
+  failure, exhaustion, reseed refusal and lifecycle resets. Test fixtures
+  must not be selectable as a production seed.
+- Show a supported, legitimately seeded path as well as an unavailable path.
+  Keep the original v0.18.2 success marker conditional on the former; a
+  negative-only run does not demonstrate functioning token generation.
+
+Exit criteria:
+
+- A consumer has one approved route to random output, with explicit denial
+  when requirements are not met. No new consumer or KASLR activation in this
+  version. Hand off for the normal pentest.
+
+### v0.37.0.10 - CPU Protection And Interrupt Contracts
+
+Goal:
+
+Make the v0.16.3, v0.33.1 and v0.35.4 assumptions explicit and executable
+before a second processor can touch bootstrap state.
+
+Deliverables:
+
+- Compare the linker model, ELF type, relocation support, Limine configuration
+  and observed load relationship without printing addresses. Record the
+  actual static-image limitation, relocation and load-bias plan, and the
+  chosen speculative-control strategy. v0.44.6 still owns PIE/KASLR activation.
+- Exercise the existing general and strict CPU selectors. Validate requested
+  protections on every entering CPU, not just the BSP. Preserve a clear
+  unsupported result rather than reporting a requested control as active.
+- Separate a software mask model from a local, arch-backed interrupt guard.
+  Bind real IRQ-required operations to that guard, restore only prior state,
+  check lock order and interrupt context on exercised paths, and define
+  what may allocate, log or block. Never infer NMI exclusion from masking IRQs.
+- Build descriptor tables privately before loading. Forbid in-place live
+  gate edits; document how the initial handoff and any future replacement
+  avoid partially visible entries.
+
+Verification:
+
+- Run `cargo test -p aesynx-arch-x86_64 -p aesynx-kernel` and
+  `cargo xtask qemu-suite`. Inspect the ELF and compare redacted boot
+  evidence. Check nested guards, early returns, wrong context, order
+  inversion, unavailable controls and strict/general readback outcomes.
+
+Exit criteria:
+
+- Static build properties, live controls and software models are distinguishable.
+  The live path cannot depend on a software-only guard. Hand off for the
+  normal pentest.
+
+### v0.37.0.11 - Private CPU Resources And Launch Preparation
+
+Goal:
+
+Remove the concrete shared-storage blockers found by the v0.35.5 dispatch
+preflight before sending any startup request.
+
+Deliverables:
+
+- Allocate distinct, owned local records, GDT, TSS, IDT, activation storage,
+  normal stacks and double-fault IST stacks. Preserve the 32 KiB AP entry
+  minimum, bounded platform windows, disjoint backing and unmapped guards.
+- Replace the bootstrap heap's shared mutable static backing with an explicit
+  single-owner boundary. Keep AP startup allocation-free and unable to enter
+  the BSP allocator, scheduler, telemetry writer or registry. Shared service
+  allocation and remote frees remain v0.37.7.2 work.
+- Prepare an attempt-bound launch record using the actual firmware inventory,
+  owner, target, hardware ID, root, entry point and private resources. Record
+  the publication/consumption order, cleanup responsibilities and restrictions
+  on temporary mappings. Keep the existing execution block for any shared
+  descriptors or missing protections.
+
+Verification:
+
+- Run `cargo test -p aesynx-core -p aesynx-mm -p aesynx-kernel` and
+  `cargo xtask qemu`. Inspect distinct stack and descriptor ownership without
+  exporting addresses. Reject resource reuse, overlapping physical frames,
+  incorrect guards, failed preparation and mismatched attempts. Confirm
+  cleanup restores unused capacity and no AP runs yet.
+
+Exit criteria:
+
+- An execution-eligible preflight is backed by real private resources, not
+  a caller-supplied readiness flag. No blanket removal of SMP tripwires.
+  Hand off for the normal pentest.
+
+### v0.37.0.12 - One Secondary Processor In QEMU
+
+Goal:
+
+Demonstrate the smallest real x86_64 AP handoff. Preserve the BSP-only
+fallback without allowing it to count as a successful AP run.
+
+Deliverables:
+
+- Add a narrowly scoped startup path with a checked trampoline and local APIC
+  delivery. Consume the matching dispatch token exactly once. Publish the
+  launch record before delivery; validate the attempt and target on entry.
+- Enter the owned address space, stack, CPU protection state and private
+  descriptors. Restrict AP code to local setup and a bounded one-shot arrival
+  channel, then park. The AP must write its own evidence. Only the coordinator
+  updates topology. Do not expose ordinary IPC or shared allocation.
+- Bound both delivery and arrival waits independently of the AP. A timeout
+  permanently quarantines the attempt. Retain all possibly visible resources
+  until a proven fence or reboot. Never retry by reusing the failed identity.
+  Seal or clear consumed parameter pages only when safe to do so.
+
+Verification:
+
+- Run `cargo test -p aesynx-core -p aesynx-arch-x86_64` and a two-vCPU
+  development boot alongside `cargo xtask qemu-suite`. Demonstrate a matching
+  AP-written record and BSP receipt. With an absent, delayed or mismatched
+  arrival, show bounded failure, no online transition and no identity reuse.
+  Exercise stale and duplicate evidence separately on the host.
+
+Exit criteria:
+
+- Two processors have executed Aesynx under verified local resources in the
+  supported profile. No four-core or live queue claim. Hand off for the
+  normal pentest.
+
+### v0.37.0.13 - Four-Core AMP Bring-Up And Failure Handling
+
+Goal:
+
+Complete the outstanding v0.35.5 QEMU boot goal without conflating CPU
+startup with service execution, fabric publication or hotplug.
+
+Deliverables:
+
+- Start the three additional processors from the real four-vCPU inventory.
+  Track attempt and topology epochs separately. Each processor publishes its
+  own identity and local setup status. Assign roles through the existing
+  joint state table, with owner-only barrier completion.
+- Handle out-of-order arrival, partial startup, per-core watchdog expiry,
+  duplicate reports and late entry after quarantine. Exclude failed cores
+  from active role counts. Require reboot when safe fencing is unavailable;
+  do not infer a stopped processor from silence.
+- Reconcile redacted serial reporting with the v0.35.5 target. Only report
+  `[TEST] multicore-boot=ok` after four distinct, current arrivals and local
+  protection checks. Keep modeled topology and sequential IPC evidence
+  separate. The startup record is not an authoritative fabric identity.
+
+Verification:
+
+- Run `cargo test -p aesynx-core -p aesynx-kernel` and
+  `cargo xtask qemu-suite`. Compare one-, two- and four-vCPU development
+  runs. Match the four-core success trace to the AP startup model. Exercise
+  a missing AP, stale arrival while another core advances, partial resource
+  failure and repeated quarantine. No partial boot may print full success.
+
+Exit criteria:
+
+- The original four-core target has executing-core evidence and a bounded
+  failure outcome. Hand off for the normal pentest. Proceed to v0.37.1
+  after the usual release process; v0.37.7.1 still owns fabric identities,
+  v0.37.8 concurrent queues, v0.37.9 strong revocation, v0.37.10 shared
+  mappings and v0.37.11 restart/hotplug.
+
 ### v0.37.1 - Authority Identity And Endpoint Hardening
+
+Prerequisite: finish the [published release corrections](#closing-the-published-release-gaps)
+through v0.37.0.13. AP arrival and local registry checks do not replace the
+authority, endpoint and transaction contracts below.
 
 Goal:
 
@@ -5284,8 +5778,8 @@ Deliverables:
 - PIE-capable kernel code-generation path for the selected x86_64 boot profile.
 - Audited supported relocation-type list. Unknown, malformed, unsupported, or
   overflowing relocations fail closed before execution continues.
-- Random virtual load bias selected from the approved DRBG path once v0.18.2
-  has made `random_tokens_available=true`.
+- Random virtual load bias selected from the approved v0.37.0.9 DRBG path
+  only when `random_tokens_available=true` under the v0.18.2 requirements.
 - Slide alignment and canonical-address constraints.
 - Collision checks against direct map, framebuffer, boot modules, heap,
   activation/per-core stacks, page-table arenas, MMIO windows, ACPI/firmware

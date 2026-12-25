@@ -56,13 +56,13 @@ Supported event kinds:
 Decode a QEMU serial log:
 
 ```bash
-cargo xtask trace-decode build/qemu/aesynx-v0.37.0.1.serial.log
+cargo xtask trace-decode build/qemu/aesynx-v0.37.0.2.serial.log
 ```
 
 The underlying tool also runs directly:
 
 ```bash
-cargo run -p trace-decode -- build/qemu/aesynx-v0.37.0.1.serial.log
+cargo run -p trace-decode -- build/qemu/aesynx-v0.37.0.2.serial.log
 ```
 
 Current output is line-based:

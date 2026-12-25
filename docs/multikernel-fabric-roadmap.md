@@ -250,6 +250,11 @@ hardware-reset, fenced from execution, or the system halts.
 
 ## Topology And Routing
 
+Follow the [v0.37.0.x completion sequence](RELEASE_PLAN.md#closing-the-published-release-gaps)
+for firmware inventory and real AP startup. A startup acknowledgement
+authorizes only the matching boot transition. It does not publish endpoints,
+enable shared queues or establish a reusable fabric incarnation.
+
 Early Aesynx can send direct core-to-core messages. A mature fabric should learn
 and use topology facts:
 

@@ -1,6 +1,6 @@
 # Aesynx Build Skeleton
 
-Status: v0.37.0.1 protocol specification candidate
+Status: v0.37.0.2 historical implementation corrections candidate
 
 The [protocol checks](protocol-models.md) run on the host with
 `scripts/check-protocols.sh`. QEMU verifies the existing kernel smoke paths;
@@ -64,7 +64,7 @@ cargo xtask qemu --exception-smoke
 cargo xtask qemu --timer-smoke
 ```
 
-`cargo xtask image` creates `build/qemu/aesynx-v0.37.0.1.iso` with Limine and the
+`cargo xtask image` creates `build/qemu/aesynx-v0.37.0.2.iso` with Limine and the
 release Rust kernel ELF. The image manifest records the Rust, Limine, xorriso,
 QEMU version banners, and `qemu_smp_cpus=4`. `cargo xtask qemu` starts QEMU
 with `-smp 4`, captures serial output, and expects `[TEST] gdt=ok`,
@@ -136,23 +136,29 @@ with `-smp 4`, captures serial output, and expects `[TEST] gdt=ok`,
 Decode the captured boot trace:
 
 ```bash
-cargo xtask trace-decode build/qemu/aesynx-v0.37.0.1.serial.log
+cargo xtask trace-decode build/qemu/aesynx-v0.37.0.2.serial.log
 ```
 
 `cargo xtask qemu --panic-smoke` creates a separate
-`build/qemu/aesynx-v0.37.0.1-panic.iso`, enables the kernel `panic-smoke` feature,
+`build/qemu/aesynx-v0.37.0.2-panic.iso`, enables the kernel `panic-smoke` feature,
 and expects `[TEST] idt=ok`, `[TEST] irq=ok`, `[TEST] exception=ok`, and
 `[TEST] panic=ok`.
 
 `cargo xtask qemu --exception-smoke` creates a separate
-`build/qemu/aesynx-v0.37.0.1-exception.iso`, enables the kernel
+`build/qemu/aesynx-v0.37.0.2-exception.iso`, enables the kernel
 `exception-smoke` feature, and expects `[TEST] pagefault=ok`,
 `[TEST] irq=ok`, `[TEST] exception=ok`, `cr2_present=`, `cr2_offset=0x`,
 `cr3_offset=0x`, `rflags=0x`, `interrupts_enabled=`, and decoded page-fault
 error fields.
 
+`[TEST] boot=ok` marks the end of early boot, before the CR3 switch.
+On normal boot, look for `kernel-cr3 readback=true stack=kernel` and the
+terminal `[TEST] kernel-cr3=ok` as well. The exception variant stops at
+the intentional post-switch page fault instead. The panic and timer
+variants branch off earlier.
+
 `cargo xtask qemu --timer-smoke` creates a separate
-`build/qemu/aesynx-v0.37.0.1-timer.iso`, enables the kernel `timer-smoke` feature,
+`build/qemu/aesynx-v0.37.0.2-timer.iso`, enables the kernel `timer-smoke` feature,
 programs PIT IRQ0 as the chosen QEMU timer source, enables interrupts only for
 that controlled smoke path, converts ticks into monotonic instants, wakes one
 bounded sleep request, and expects `timer tick 1`, `timer tick 2`,
@@ -214,50 +220,49 @@ token material. It then
 initializes the bounded reusable kernel heap and smokes `Box`, `Vec`,
 `BTreeMap`, slab reuse, page-run allocation, stress allocation/free,
 invalid-free telemetry, double-free detection, and oversized allocation
-rejection. The v0.20 candidate then smoke-tests a fixed-capacity kernel
+rejection. The v0.20 smoke tests a fixed-capacity kernel
 capability table with root insertion, checked permissions, audited derivation,
 audited grant, audited table revoke, cross-owner authority reduction,
 revoke-authority enforcement, stale `CapId` rejection after revoke, cap-fault
 telemetry, and aggregate redacted table/audit telemetry before `[TEST] cap=ok`
-and `[TEST] cap-audit=ok`. The v0.21 candidate then gates mapper-facing checked mapping
+and `[TEST] cap-audit=ok`. The v0.21 smoke gates mapper-facing checked mapping
 descriptor construction through memory capabilities: a derived `MAP|READ`
 subrange cap authorizes one read-only mapping descriptor, while missing READ,
 missing WRITE, and escaped ranges are rejected before mapping construction and
 before `[TEST] memory-cap=ok`. Host tests also cover zeroing before heap reuse.
-It does not
-claim process isolation, production page-table
+This does not claim process isolation, production page-table
 ownership for dynamic workloads, live recovery from hardware faults, APIC MMIO
 activation, global physical-memory ownership, page-fault recovery, a calibrated
 production clock service, scheduler preemption, a CSPRNG, or bootloader memory
 reclamation.
 
-The v0.33.1 candidate added explicit concurrency discipline before multicore
-work begins. The v0.34.0 candidate added the first AMP core data structures:
+v0.33.1 added a software concurrency model. v0.34.0 introduced AMP data
+structures:
 `aesynx-core` models core roles, heterogeneous capability metadata, `CoreLocal`,
 owner-scoped core registries, local telemetry, and sealed boot barriers. QEMU
 proves the bootstrap core is represented by that model with
 `bootstrap_role_ok`, `capabilities_ok`, `registry_ok`, `telemetry_ok`, and
-`barrier_ok` before `[TEST] amp-core=ok`. The v0.35.5 candidate runs QEMU with
-`-smp 4`, records `qemu_smp_cpus=4`, and models a four-core topology with
-separate hardware-online and Aesynx role-assignment state. Hardware-online
-transitions now require owner-issued startup tickets and matching AP arrival
-evidence, checks AP preflight stack/watchdog resources, keeps
-shared-bootstrap-only descriptors as an explicit execution blocker, requires a
-sealed owner-scoped dispatch token before any future APIC INIT/SIPI writer can
-consume startup resources, and audits the joint hardware/assignment/local-state
-table before QEMU reports
+`barrier_ok` before `[TEST] amp-core=ok`.
+
+Since v0.35.0 the runner uses `-smp 4` and records `qemu_smp_cpus=4`.
+The bootstrap processor models all four roles. The model requires startup
+tickets and matching arrival evidence, checks stacks and watchdogs, and
+audits the hardware, assignment and local state together. Since v0.35.5
+shared bootstrap descriptors also block creation of a dispatch token.
+The smoke reports
 `state_table_ok=true`, `startup_evidence_ok=true`, `ap_preflight_ok=true`, and
 `ap_execution_blocked_ok=true` plus `ap_dispatch_token_blocked_ok=true` before
-`[TEST] multicore-topology=ok`. The v0.36.0 candidate adds the first pairwise
-core-to-core fabric smoke: core 0 sends a kernel-stamped Ping to core 1, core 1
-replies with a correlated Pong, sequence numbers commit only after successful
-enqueue, release/acquire evidence is recorded, and both SPSC link directions
-report fail-closed backpressure before `[TEST] ipc-pingpong=ok`. The IPC
-smoke grants a READ capability into a receiver table, sends the
-receiver-allocated `CapId` through a stamped `GrantCap` IPC message, proves
-receiver WRITE and sender missing-GRANT attempts fail closed, sends a
-`RevokeCap` notification, and invalidates the receiver by bumping the object
-registry revocation epoch before `[TEST] cap-ipc=ok`. This does not enable AP
+`[TEST] multicore-topology=ok`.
+
+The v0.36.0 fabric smoke models both directions of a pairwise link on one
+processor. It checks a correlated Pong, sequence commit after enqueue,
+release/acquire labels and backpressure before `[TEST] ipc-pingpong=ok`.
+The IPC smoke installs a READ grant in the receiver table **before** sending
+the receiver's `CapId` in a `GrantCap` notification. It checks WRITE denial
+and missing sender GRANT. The live registry epoch advances before the
+`RevokeCap` notification. The receiver can no longer resolve the grant
+through the registry. This is the scope of `[TEST] cap-ipc=ok`, not atomic
+publication across two processors. This does not enable AP
 execution; the existing SMP hardware tripwires remain until descriptor tables,
 activation storage, heap backing, queues, and shared kernel state have explicit
 per-core, role-owned, or synchronized ownership.

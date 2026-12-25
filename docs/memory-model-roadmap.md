@@ -187,6 +187,12 @@ These invariants should become release-gated as the memory subsystem matures:
 
 ## Page-Table And Address-Space Roadmap
 
+The [v0.37.0.4 and v0.37.0.5 work](RELEASE_PLAN.md#closing-the-published-release-gaps)
+connects the allocator to the live bootstrap root. Until then, the allocated
+test frames and the linker-reserved hardware arena are separate. A verified
+root switch demonstrates neither shared mappings nor lifetime management
+for multiple address spaces.
+
 The v0.15 mapper is intentionally a bounded model, not the final production
 address-space implementation. Future mapper work should preserve the strict
 audit-first shape while adding hardware features only when they have a clear
