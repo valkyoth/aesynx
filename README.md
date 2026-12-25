@@ -71,12 +71,16 @@ Current boot path:
 Diagnostics and timer smoke:
 
 - Panic smoke emits bounded, escaped, redacted panic diagnostics.
+- Terminal halt masks local interrupts before each wait. Idle waits preserve
+  the caller's interrupt state. Halting one CPU does not stop its peers.
 - Exception smoke performs a deliberate null read after the kernel switches
   page tables. Only the expected faulting instruction, address and access
   type count as success. CR2, CR3 and RIP stay redacted.
 - Timer smoke programs PIT IRQ0 in QEMU, observes three controlled ticks,
   converts ticks into monotonic nanosecond values, wakes one bounded sleep
-  request, acknowledges each interrupt, and disables the smoke IRQ.
+  request, acknowledges each interrupt, and disables the smoke IRQ. The
+  foreground reports ticks and bounds the wait even if none arrive. This
+  test runs before the page-table switch; it does not verify later IRQ routing.
 
 Memory and mapping model:
 
@@ -126,12 +130,14 @@ Address-space activation and CPU hardening:
 - A bounded static kernel heap is initialized after CR3 activation and CPU
   hardening. Small allocations use per-page slot bitmaps instead of storing
   allocator links in freed blocks. Larger allocations use page-sized runs.
+  Global allocation and deallocation halt on detected metadata corruption.
+  Ordinary exhaustion returns allocation failure.
   QEMU smokes `Box`, `Vec`, `BTreeMap`, slab reuse,
   page-run allocation/free, stress allocation/free, invalid-free telemetry,
   double-free detection, and explicit OOM rejection before `[TEST] heap=ok`.
 - A fixed-capacity kernel capability table is smoke-tested after CR3 activation:
-  root creation, permission checks, audited derivation, audited grant, audited
-  revoke lifecycle, cross-owner child authority reduction, stale `CapId`
+  permission checks, audited root creation, derivation, grant and revocation,
+  cross-owner child authority reduction, stale `CapId`
   rejection, redacted status telemetry, and cap-fault telemetry are required
   before `[TEST] cap=ok` and `[TEST] cap-audit=ok`.
 - Memory capability enforcement now gates a mapper-facing checked mapping
@@ -185,6 +191,8 @@ Address-space activation and CPU hardening:
   message, proves missing WRITE and missing sender-GRANT paths fail closed, and
   rejects subsequent use of the grant through the live registry epoch
   before `[TEST] cap-ipc=ok`.
+- Revoking an object in a table or advancing its registry epoch requires
+  whole-object authority. A range-limited grant with `REVOKE` is insufficient.
 
 Fuzz and property gates:
 
