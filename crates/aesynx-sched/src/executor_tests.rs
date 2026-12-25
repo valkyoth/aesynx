@@ -47,6 +47,62 @@ impl Write for DebugBuffer {
 }
 
 #[test]
+fn spawn_rejects_the_running_id_and_returns_the_new_task() -> Result<(), ExecutorError> {
+    let mut executor = LocalExecutor::<2, 1>::new(CoreId::new(0))?;
+    assert_eq!(executor.spawn(task(7, 0)), Ok(()));
+    executor.dispatch_next()?;
+    let before = executor.status();
+
+    assert_eq!(
+        executor.spawn(task(7, 1)).map_err(|e| e.error()),
+        Err(TaskQueueError::WrongCore)
+    );
+    let duplicate = || {
+        Task::new(
+            TaskId::new(7),
+            CoreId::new(0),
+            Priority::MIN,
+            TimeBudget::ZERO,
+        )
+    };
+    assert_eq!(
+        executor
+            .spawn(duplicate())
+            .map_err(|e| (e.error(), e.into_task())),
+        Err((TaskQueueError::DuplicateTask, duplicate())),
+    );
+    assert_eq!(executor.status(), before);
+    executor.yield_current()?;
+    assert_eq!(executor.dispatch_next()?, TaskId::new(7));
+    Ok(())
+}
+
+#[test]
+fn spawn_rejects_a_sleeping_id_and_preserves_wake_order() -> Result<(), ExecutorError> {
+    let mut executor = LocalExecutor::<2, 2>::new(CoreId::new(0))?;
+    for id in [5, 6] {
+        assert_eq!(executor.spawn(task(id, 0)), Ok(()));
+        executor.dispatch_next()?;
+        executor.sleep_current_on_timer()?;
+    }
+    let before = executor.status();
+    assert_eq!(
+        executor
+            .spawn(task(6, 0))
+            .map_err(|e| (e.error(), e.into_task())),
+        Err((TaskQueueError::DuplicateTask, task(6, 0))),
+    );
+    assert_eq!(executor.status(), before);
+    for id in [5, 6] {
+        assert_eq!(executor.wake_one_timer()?, TaskId::new(id));
+    }
+    assert_eq!(executor.dispatch_next()?, TaskId::new(5));
+    executor.yield_current()?;
+    assert_eq!(executor.dispatch_next()?, TaskId::new(6));
+    Ok(())
+}
+
+#[test]
 fn cooperative_executor_round_robins_yielded_tasks() {
     let mut executor = match LocalExecutor::<3, 1>::new(CoreId::new(0)) {
         Ok(executor) => executor,

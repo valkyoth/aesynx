@@ -53,6 +53,14 @@ impl<const CAPACITY: usize> LocalRunQueue<CAPACITY> {
     }
 
     pub fn push(&mut self, task: Task) -> Result<(), TaskRejected> {
+        self.push_excluding(task, |_| false)
+    }
+
+    pub(crate) fn push_excluding(
+        &mut self,
+        task: Task,
+        in_use: impl FnOnce(TaskId) -> bool,
+    ) -> Result<(), TaskRejected> {
         if let Err(error) = validate_task_id(task.id()) {
             return Err(TaskRejected { error, task });
         }
@@ -68,7 +76,7 @@ impl<const CAPACITY: usize> LocalRunQueue<CAPACITY> {
                 task,
             });
         }
-        if self.contains(task.id()) {
+        if self.contains(task.id()) || in_use(task.id()) {
             return Err(TaskRejected {
                 error: TaskQueueError::DuplicateTask,
                 task,

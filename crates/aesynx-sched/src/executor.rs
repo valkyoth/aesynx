@@ -34,7 +34,11 @@ impl<const RUN_CAPACITY: usize, const TIMER_CAPACITY: usize>
     }
 
     pub fn spawn(&mut self, task: Task) -> Result<(), TaskRejected> {
-        self.run_queue.push(task)
+        // A task keeps its ID when it leaves the run queue to run or sleep.
+        self.run_queue.push_excluding(task, |id| {
+            self.current.as_ref().is_some_and(|task| task.id() == id)
+                || self.timer_wait.contains(id)
+        })
     }
 
     pub fn dispatch_next(&mut self) -> Result<TaskId, ExecutorError> {
