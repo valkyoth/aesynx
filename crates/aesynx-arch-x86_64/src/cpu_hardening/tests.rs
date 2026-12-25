@@ -11,6 +11,18 @@ use super::{
 };
 
 #[test]
+fn both_paging_controls_must_read_back_before_activation() {
+    let failed = Err(CpuHardeningError::HardeningWriteDidNotStick);
+    assert_eq!(super::verify_paging_readback(0, 0), failed);
+    assert_eq!(super::verify_paging_readback(!EFER_NXE, CR0_WP), failed);
+    assert_eq!(super::verify_paging_readback(EFER_NXE, !CR0_WP), failed);
+    assert_eq!(
+        super::verify_paging_readback(EFER_NXE | 1, CR0_WP | 1),
+        Ok(())
+    );
+}
+
+#[test]
 fn admitted_msr_set_is_explicit() {
     assert_eq!(AdmittedMsr::Efer.index(), MSR_EFER);
     assert_eq!(AdmittedMsr::PredCmd.index(), MSR_IA32_PRED_CMD);

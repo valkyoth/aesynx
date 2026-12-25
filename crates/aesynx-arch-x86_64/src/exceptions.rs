@@ -105,6 +105,12 @@ aesynx_exception_double_fault_stub:
     push 8
     jmp aesynx_exception_common_halt
 
+    .global aesynx_null_read_probe
+    .type aesynx_null_read_probe, @function
+aesynx_null_read_probe:
+    mov rax, qword ptr [rdi]
+    ret
+
 aesynx_exception_common_return:
     push rax
     push rbx
@@ -160,6 +166,7 @@ unsafe extern "C" {
     fn aesynx_exception_breakpoint_stub();
     fn aesynx_exception_page_fault_stub();
     fn aesynx_exception_double_fault_stub();
+    fn aesynx_null_read_probe(address: usize);
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -275,23 +282,17 @@ fn fail_closed_init(message: &str) -> ! {
     }
 }
 
-#[allow(clippy::empty_loop)]
 pub fn trigger_page_fault_smoke() -> ! {
-    // SAFETY: This deliberately issues an assembly load from virtual address
-    // zero only in the opt-in exception smoke path. The installed page-fault
-    // handler prints the marker and halts instead of returning to this faulting
-    // instruction. The fault is produced by the CPU load instruction rather
-    // than by constructing an invalid Rust pointer.
-    unsafe {
-        core::arch::asm!(
-            "mov {scratch}, qword ptr [{address}]",
-            address = in(reg) 0usize,
-            scratch = lateout(reg) _,
-            options(nostack, readonly)
-        );
-    }
+    // SAFETY: The installed handler halts on a fault. The SysV probe takes
+    // an integer in RDI and performs a single load, without a Rust pointer.
+    unsafe { aesynx_null_read_probe(0) };
+    fail_closed_init("[TEST] pagefault=fail\n")
+}
 
-    loop {}
+fn is_null_read_probe(instruction: u64, address: u64, error: u64) -> bool {
+    // The saved RIP must point at the probe itself. Error zero means a
+    // supervisor data read of a non-present page, not a protection fault.
+    instruction == aesynx_null_read_probe as *const () as u64 && address == 0 && error == 0
 }
 
 unsafe fn init_idt(double_fault_ist: InterruptStackTableIndex) {
@@ -372,8 +373,12 @@ extern "C" fn aesynx_x86_64_exception_dispatch(frame: *const RawExceptionFrame) 
                 error.shadow_stack(),
                 error.sgx()
             );
-            crate::serial::write_str("[TEST] pagefault=ok\n");
-            crate::serial::write_str("[TEST] exception=ok\n");
+            if is_null_read_probe(frame.instruction_pointer, fault_address, frame.error_code) {
+                crate::serial::write_str("[TEST] pagefault=ok\n");
+                crate::serial::write_str("[TEST] exception=ok\n");
+            } else {
+                crate::serial::write_str("[TEST] pagefault=fail\n");
+            }
         }
         DOUBLE_FAULT_VECTOR_U8 => {
             let error = ExceptionErrorCode::new(frame.vector, frame.error_code);

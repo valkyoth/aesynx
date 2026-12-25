@@ -198,10 +198,12 @@ fail-closed malformed leaf decoding, unmap, consistency audit,
 empty-table reclamation, and explicit TLB flush targets. Normal boot then
 validates the linker-derived kernel mapping policy for text RX, rodata
 read-only/NX, data RW/NX, a reserved high-half heap window, an unmapped guard
-page, and an unmapped null page. It then copies audited hardware-shaped tables
-into the activation arena, switches to the private activation stack, loads the
-Aesynx-owned CR3 root, verifies kernel-stack guard evidence, and reports
-read-back CPU hardening booleans. The current candidate then classifies early
+page, and an unmapped null page. A validated image also covers the guarded
+activation stack and physical placement. The kernel checks the copied entries
+in the static arena, switches to the private stack, verifies NXE and WP,
+loads and reads back the Aesynx-owned CR3 root, and rechecks both controls.
+The exception variant takes its deliberate null-read fault here, before
+heap initialization. Normal boot continues and classifies early
 entropy support, verifies generation-counter overflow handling, rejects
 CPUID-only hardware capability evidence for random-token policy, rejects raw
 hardware entropy without a DRBG self-test, rejects deterministic fallback for

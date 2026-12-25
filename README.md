@@ -66,8 +66,9 @@ Current boot path:
 Diagnostics and timer smoke:
 
 - Panic smoke emits bounded, escaped, redacted panic diagnostics.
-- Exception smoke emits redacted CR2 presence/page-offset, CR3 low bits,
-  public RFLAGS, interrupt state, and decoded page-fault bits.
+- Exception smoke performs a deliberate null read after the kernel switches
+  page tables. Only the expected faulting instruction, address and access
+  type count as success. CR2, CR3 and RIP stay redacted.
 - Timer smoke programs PIT IRQ0 in QEMU, observes three controlled ticks,
   converts ticks into monotonic nanosecond values, wakes one bounded sleep
   request, acknowledges each interrupt, and disables the smoke IRQ.
@@ -98,13 +99,14 @@ Kernel mapping policy:
 
 Address-space activation and CPU hardening:
 
-- Audited mapper state streams into x86_64 hardware-shaped page tables in a
-  static activation arena.
-- The kernel switches to a private activation stack and loads an Aesynx-owned
-  CR3 root before terminal boot success.
+- A validated image binds the section layout, physical placement, guarded
+  stack and root to one immutable mapper. The installer streams and checks
+  the entries in a static arena. The bitmap allocation is a separate test.
+- On the private activation stack the kernel enables and checks NX and write
+  protection before switching CR3, then checks the active root and both bits.
 - The activation stack is mapped RW/NX with an unmapped guard page and QEMU
   requires `[TEST] kernel-stack-guard=ok`.
-- Post-CR3 CPU hardening enables NX, write-protect, and CPUID-gated
+- Post-CR3 CPU hardening enables CPUID-gated
   SMEP/SMAP/UMIP where supported, requests CPUID-gated Spectre-class
   `IA32_SPEC_CTRL` bits for IBRS/STIBP/SSBD where available, detects Intel and
   AMD speculative-control support, reports boot-time IBPB attempt evidence separately from

@@ -9,6 +9,17 @@ use super::{
 use crate::descriptors::{InterruptStackTableIndex, SegmentSelector};
 
 #[test]
+fn only_the_intended_nonpresent_null_read_counts_as_the_smoke_fault() {
+    let probe = super::aesynx_null_read_probe as *const () as u64;
+    assert!(super::is_null_read_probe(probe, 0, 0));
+    assert!(!super::is_null_read_probe(probe + 1, 0, 0));
+    assert!(!super::is_null_read_probe(probe, 4096, 0));
+    for bit in 0..64 {
+        assert!(!super::is_null_read_probe(probe, 0, 1 << bit));
+    }
+}
+
+#[test]
 fn idt_entry_encodes_handler_selector_and_ist() {
     unsafe extern "C" fn handler() {}
 

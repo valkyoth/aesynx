@@ -16,7 +16,9 @@ pub use frame_allocator::{
     AllocatedFrames, BitmapFrameAllocator, FRAME_SIZE, FrameAllocatorError, FrameAllocatorStatus,
     FrameRegionKind, FrameState,
 };
-pub use kernel_policy::{KernelMappingPolicy, KernelMappingPolicyReport, KernelVirtualRange};
+pub use kernel_policy::{
+    KernelMappingPolicy, KernelMappingPolicyReport, KernelVirtualRange, ValidatedKernelImage,
+};
 pub use page_table::{
     MapOutcome, MapRangeOutcome, PAGE_TABLE_ENTRIES, PAGE_TABLE_LEVELS, PageMapping,
     PageRangeMapping, PageTableAudit, PageTableError, PageTableMapper, PageTableMapping,

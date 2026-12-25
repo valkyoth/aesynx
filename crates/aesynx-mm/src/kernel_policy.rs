@@ -4,6 +4,9 @@ use aesynx_abi::VirtAddr;
 
 use crate::{FRAME_SIZE, GenericPageFlags, PageAccess, PageTableError, PageTableMapper};
 
+mod activation;
+pub use activation::ValidatedKernelImage;
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct KernelVirtualRange {
     start: VirtAddr,

@@ -11,17 +11,13 @@ pub const ACTIVATION_TABLES: usize = aesynx_mm::PAGE_TABLE_LEVELS;
 const ACTIVATION_STACK_BYTES: usize = 16 * 1024;
 const ACTIVATION_STACK_GUARD_PAGES: u64 = 1;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PageTableInstallStatus {
-    pub tables_copied: u64,
-    pub entries_copied: u64,
-    pub root_copied: bool,
+#[must_use]
+pub struct InstalledRoot {
+    root_phys: aesynx_abi::PhysAddr,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ActivationStackLayout {
-    pub guard_start: aesynx_abi::VirtAddr,
-    pub guard_pages: u64,
     pub stack_start: aesynx_abi::VirtAddr,
     pub stack_end: aesynx_abi::VirtAddr,
     pub stack_pages: u64,
@@ -34,15 +30,6 @@ pub enum PageTableInstallError {
     Mapper(aesynx_mm::PageTableError),
     KernelImageRange,
     UnexpectedImage,
-}
-
-pub fn activation_root_phys(
-    info: &aesynx_boot::BootInfo<'_>,
-) -> Result<aesynx_abi::PhysAddr, PageTableInstallError> {
-    let arena = activation_arena_virt();
-    info.kernel_image
-        .phys_for_virt(arena)
-        .ok_or(PageTableInstallError::KernelImageRange)
 }
 
 pub fn activation_stack_layout() -> Result<ActivationStackLayout, PageTableInstallError> {
@@ -64,36 +51,36 @@ pub fn activation_stack_layout() -> Result<ActivationStackLayout, PageTableInsta
         || !page_aligned(stack_start)
         || !page_aligned(stack_end)
         || guard_end != stack_start
-        || guard_bytes != aesynx_mm::FRAME_SIZE
+        || guard_bytes != ACTIVATION_STACK_GUARD_PAGES * aesynx_mm::FRAME_SIZE
         || stack_bytes != ACTIVATION_STACK_BYTES as u64
     {
         return Err(PageTableInstallError::ActivationStackRange);
     }
 
     Ok(ActivationStackLayout {
-        guard_start,
-        guard_pages: ACTIVATION_STACK_GUARD_PAGES,
         stack_start,
         stack_end,
         stack_pages: stack_bytes / aesynx_mm::FRAME_SIZE,
     })
 }
 
-pub fn copy_mapper_to_activation_arena<const TABLES: usize, const MAPPED_FRAMES: usize>(
-    root_phys: aesynx_abi::PhysAddr,
-    mapper: &aesynx_mm::PageTableMapper<TABLES, MAPPED_FRAMES>,
-) -> Result<PageTableInstallStatus, PageTableInstallError> {
-    if TABLES > ACTIVATION_TABLES {
-        return Err(PageTableInstallError::UnexpectedImage);
+pub(super) fn install<const MAPPED_FRAMES: usize>(
+    info: &aesynx_boot::BootInfo<'_>,
+    image: aesynx_mm::ValidatedKernelImage<'_, ACTIVATION_TABLES, MAPPED_FRAMES>,
+) -> Result<InstalledRoot, PageTableInstallError> {
+    let root_phys = image.root_phys();
+    if info.kernel_image.phys_for_virt(activation_arena_virt()) != Some(root_phys) {
+        return Err(PageTableInstallError::KernelImageRange);
     }
-    if aesynx_arch_x86_64::registers::EarlyRegisterSnapshot::capture().cr3_page_matches(root_phys) {
+    if aesynx_arch_x86_64::registers::EarlyRegisterSnapshot::capture()
+        .cr3_in_frames(root_phys, ACTIVATION_TABLES as u64)
+    {
         return Err(PageTableInstallError::ActiveCr3Overlap);
     }
 
     // SAFETY: `ACTIVATION_ARENA` is a private, page-aligned kernel `.bss`
     // object. During the v0.16.2 single-core boot smoke no Rust references to
-    // the arena are created; it is written only through raw volatile stores
-    // before any future CR3 switch can consume it.
+    // the arena are created; all access is volatile and precedes activation.
     let arena = activation_arena_ptr();
     // SAFETY: `arena` points at `ACTIVATION_TABLES` contiguous 4 KiB page-table
     // frames owned by the kernel image. The helper writes exactly that bounded
@@ -104,54 +91,53 @@ pub fn copy_mapper_to_activation_arena<const TABLES: usize, const MAPPED_FRAMES:
 
     let mut table_index = 0usize;
     let mut tables_copied = 0u64;
-    let mut entries_copied = 0u64;
     let mut entries = [0u64; aesynx_mm::PAGE_TABLE_ENTRIES];
-    while table_index < TABLES {
-        if mapper
-            .export_x86_64_hardware_table_entries(root_phys, table_index, &mut entries)
+    while table_index < ACTIVATION_TABLES {
+        if image
+            .export_table(table_index, &mut entries)
             .map_err(PageTableInstallError::Mapper)?
         {
             // SAFETY: The arena was validated above and `table_index` is
-            // bounded by `TABLES <= ACTIVATION_TABLES`.
+            // bounded by `ACTIVATION_TABLES`. Hardware cannot yet set A/D bits.
             unsafe {
-                write_table_volatile(arena, table_index, &entries);
+                write_table_volatile(arena, table_index, &entries)?;
             }
             tables_copied += 1;
-            entries_copied += aesynx_mm::PAGE_TABLE_ENTRIES as u64;
+        } else if table_index == 0 {
+            return Err(PageTableInstallError::UnexpectedImage);
         }
         table_index += 1;
     }
 
-    if tables_copied == 0 {
+    if tables_copied != image.used_tables() {
         return Err(PageTableInstallError::UnexpectedImage);
     }
 
     compiler_fence(Ordering::Release);
-    Ok(PageTableInstallStatus {
-        tables_copied,
-        entries_copied,
-        root_copied: true,
-    })
+    Ok(InstalledRoot { root_phys })
 }
 
 pub fn activate_kernel_address_space_and_halt(
-    root_phys: aesynx_abi::PhysAddr,
+    installed: InstalledRoot,
     allocator: &'static crate::kernel_heap::KernelHeapAllocator,
 ) -> Result<core::convert::Infallible, PageTableInstallError> {
-    if aesynx_arch_x86_64::registers::EarlyRegisterSnapshot::capture().cr3_page_matches(root_phys) {
+    let root_phys = installed.root_phys;
+    if aesynx_arch_x86_64::registers::EarlyRegisterSnapshot::capture()
+        .cr3_in_frames(root_phys, ACTIVATION_TABLES as u64)
+    {
         return Err(PageTableInstallError::ActiveCr3Overlap);
     }
     let stack_top =
         activation_stack_top_virt().ok_or(PageTableInstallError::ActivationStackRange)?;
     compiler_fence(Ordering::Release);
 
-    // SAFETY: The activation stack is a private kernel `.bss` object covered by
-    // the just-installed data/BSS mapping. `root_phys` identifies the copied
+    // SAFETY: The private linker-placed stack is mapped separately from BSS
+    // above its guard page. `root_phys` identifies the copied
     // static activation arena, which maps the current text and data sections.
     unsafe { switch_to_activation_stack(root_phys.get(), stack_top.get(), allocator) }
 }
 
-fn activation_arena_virt() -> aesynx_abi::VirtAddr {
+pub(super) fn activation_arena_virt() -> aesynx_abi::VirtAddr {
     // SAFETY: Taking the raw address of the private static does not create a
     // Rust reference or read/write the arena. The address is used only as a
     // value so BootInfo can derive the corresponding kernel-image physical
@@ -268,6 +254,7 @@ extern "C" fn activate_on_kernel_stack(
         aesynx_arch_x86_64::X86_64::halt_forever()
     }
     compiler_fence(Ordering::SeqCst);
+    aesynx_arch_x86_64::serial::write_str("kernel-cr3 readback=true stack=kernel\n");
     match aesynx_arch_x86_64::cpu_hardening::init() {
         Ok(status) => {
             aesynx_arch_x86_64::serial_println!(
@@ -292,148 +279,13 @@ extern "C" fn activate_on_kernel_stack(
             aesynx_arch_x86_64::X86_64::halt_forever()
         }
     }
-    match crate::entropy_smoke::run() {
-        Ok(status) => {
-            aesynx_arch_x86_64::serial_println!(
-                "entropy-policy rdrand={} rdseed={} hardware_self_test={} drbg_self_test={} hardware_present={} fallback_used={} generation_counter_ok={} random_tokens_available={} source={:?}",
-                status.rdrand_supported,
-                status.rdseed_supported,
-                status.hardware_self_test_passed,
-                status.drbg_self_test_passed,
-                status.hardware_entropy_present,
-                status.fallback_used,
-                status.generation_counter_ok,
-                status.random_tokens_available,
-                status.primary_source
-            );
-            aesynx_arch_x86_64::serial::write_str("[TEST] entropy-policy=ok\n");
-        }
-        Err(error) => {
-            aesynx_arch_x86_64::serial_println!("entropy-policy error={:?}", error);
-            aesynx_arch_x86_64::serial::write_str("[TEST] entropy-policy=fail\n");
-            aesynx_arch_x86_64::X86_64::halt_forever()
-        }
+    if cfg!(feature = "exception-smoke") {
+        crate::diagnostics::set_boot_phase(crate::BootPhase::ExceptionSmoke);
+        crate::write_diagnostic(crate::LogLevel::Info, "exception smoke starting");
+        aesynx_arch_x86_64::exceptions::trigger_page_fault_smoke()
     }
-    match crate::kernel_heap::smoke(allocator) {
-        Ok(status) => {
-            aesynx_arch_x86_64::serial_println!(
-                "heap bytes={} allocated={} peak={} slab_classes={} slab_allocations={} page_allocations={} frees={} double_free_detected={} invalid_free_detected={} accounting_overflow_detected={} corrupt_free_list_detected={} box_ok={} vec_ok={} btree_ok={} slab_reuse_ok={} page_run_ok={} stress_ok={} oom_rejected={}",
-                status.heap_bytes,
-                status.allocated_bytes,
-                status.peak_allocated_bytes,
-                status.slab_classes,
-                status.slab_allocations,
-                status.page_allocations,
-                status.frees,
-                status.double_free_detected,
-                status.invalid_free_detected,
-                status.accounting_overflow_detected,
-                status.corrupt_free_list_detected,
-                status.box_ok,
-                status.vec_ok,
-                status.btree_ok,
-                status.slab_reuse_ok,
-                status.page_run_ok,
-                status.stress_ok,
-                status.oom_rejected
-            );
-            aesynx_arch_x86_64::serial::write_str("[TEST] heap=ok\n");
-        }
-        Err(error) => {
-            aesynx_arch_x86_64::serial_println!("heap error={:?}", error);
-            aesynx_arch_x86_64::serial::write_str("[TEST] heap=fail\n");
-            aesynx_arch_x86_64::X86_64::halt_forever()
-        }
-    }
-    match crate::capability_smoke::run() {
-        Ok(status) => {
-            aesynx_arch_x86_64::serial_println!(
-                "cap-table capacity={} occupied_before_revoke={} occupied_after_revoke={} root_read_ok={} child_read_ok={} grant_read_ok={} grant_regrant_denied={} child_write_denied={} stale_root_denied={} stale_child_denied={} audit_events={} revoked_slots={}",
-                status.capacity,
-                status.occupied_before_revoke,
-                status.occupied_after_revoke,
-                status.root_read_ok,
-                status.child_read_ok,
-                status.grant_read_ok,
-                status.grant_regrant_denied,
-                status.child_write_denied,
-                status.stale_root_denied,
-                status.stale_child_denied,
-                status.audit_events,
-                status.revoked_slots
-            );
-            aesynx_arch_x86_64::serial_println!(
-                "memory-cap map_allowed={} mapping_descriptor_ok={} read_denied={} write_denied={} range_escape_denied={}",
-                status.memory_map_allowed,
-                status.memory_mapping_descriptor_ok,
-                status.memory_read_denied,
-                status.memory_write_denied,
-                status.memory_range_escape_denied
-            );
-            aesynx_arch_x86_64::serial_println!(
-                "cap-audit events={} mint_seen={} derive_seen={} grant_seen={} revoke_seen={} revoke_slots={} cap_faults={}",
-                status.audit_events,
-                status.mint_audit_seen,
-                status.derive_audit_seen,
-                status.grant_audit_seen,
-                status.revoke_audit_seen,
-                status.revoke_audit_slots,
-                status.cap_fault_events
-            );
-            aesynx_arch_x86_64::serial::write_str("[TEST] cap=ok\n");
-            aesynx_arch_x86_64::serial::write_str("[TEST] memory-cap=ok\n");
-            aesynx_arch_x86_64::serial::write_str("[TEST] cap-audit=ok\n");
-        }
-        Err(error) => {
-            aesynx_arch_x86_64::serial_println!("cap-table error={:?}", error);
-            aesynx_arch_x86_64::serial::write_str("[TEST] cap=fail\n");
-            aesynx_arch_x86_64::serial::write_str("[TEST] memory-cap=fail\n");
-            aesynx_arch_x86_64::serial::write_str("[TEST] cap-audit=fail\n");
-            aesynx_arch_x86_64::X86_64::halt_forever()
-        }
-    }
-    match crate::ipc_pingpong_smoke::run() {
-        Ok(status) => {
-            aesynx_arch_x86_64::serial_println!(
-                "ipc-pingpong ping_seq={} pong_seq={} backpressure_events={} ipc_backpressure_ok={} ipc_release_acquire_ok={} ipc_pairwise_route_ok={}",
-                status.ping_seq,
-                status.pong_seq,
-                status.backpressure_events,
-                status.backpressure_ok,
-                status.release_acquire_ok,
-                status.pairwise_route_ok
-            );
-            aesynx_arch_x86_64::serial::write_str("[TEST] ipc-pingpong=ok\n");
-        }
-        Err(error) => {
-            aesynx_arch_x86_64::serial_println!("ipc-pingpong error={:?}", error);
-            aesynx_arch_x86_64::serial::write_str("[TEST] ipc-pingpong=fail\n");
-            aesynx_arch_x86_64::X86_64::halt_forever()
-        }
-    }
-    super::capability_ipc_report::run_or_halt();
-    match crate::service_queue_smoke::run() {
-        Ok(status) => {
-            aesynx_arch_x86_64::serial_println!(
-                "service-queue log_submitted={} log_observed={} completion_observed={} timer_pending={} object_pending={} release_acquire_ok={} unsupported_denied={} unsupported_pending_denied={}",
-                status.log_submitted,
-                status.log_observed,
-                status.completion_observed,
-                status.timer_pending,
-                status.object_pending,
-                status.release_acquire_ok,
-                status.unsupported_denied,
-                status.unsupported_pending_denied
-            );
-            aesynx_arch_x86_64::serial::write_str("[TEST] service-queue=ok\n");
-        }
-        Err(error) => {
-            aesynx_arch_x86_64::serial_println!("service-queue error={:?}", error);
-            aesynx_arch_x86_64::serial::write_str("[TEST] service-queue=fail\n");
-            aesynx_arch_x86_64::X86_64::halt_forever()
-        }
-    }
-    crate::execution_smoke::run();
+
+    super::post_activation::run(allocator);
     aesynx_arch_x86_64::serial::write_str("kernel-cr3 active=true stack=kernel\n");
     aesynx_arch_x86_64::serial::write_str("[TEST] kernel-cr3=ok\n");
     aesynx_arch_x86_64::X86_64::halt_forever()
@@ -455,17 +307,22 @@ unsafe fn write_table_volatile(
     arena: *mut u64,
     table_index: usize,
     entries: &[u64; aesynx_mm::PAGE_TABLE_ENTRIES],
-) {
+) -> Result<(), PageTableInstallError> {
     let base = table_index * aesynx_mm::PAGE_TABLE_ENTRIES;
     let mut index = 0usize;
     while index < aesynx_mm::PAGE_TABLE_ENTRIES {
         // SAFETY: The caller guarantees that `table_index` selects a table in
         // the static activation arena and `index` is bounded by one table.
         unsafe {
-            arena.add(base + index).write_volatile(entries[index]);
+            let slot = arena.add(base + index);
+            slot.write_volatile(entries[index]);
+            if slot.read_volatile() != entries[index] {
+                return Err(PageTableInstallError::UnexpectedImage);
+            }
         }
         index += 1;
     }
+    Ok(())
 }
 
 #[repr(C, align(4096))]

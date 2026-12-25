@@ -94,17 +94,38 @@ pub enum CpuHardeningError {
     UmipUnavailable,
 }
 
+/// The new root contains NX entries. Both paging controls must work while
+/// the old address space is still active, before the first walk of that root.
+pub(crate) fn prepare_paging() -> Result<(), CpuHardeningError> {
+    selected_boot_plan(detect_capabilities())?;
+    // SAFETY: Both boot profiles require NX support. Preserve all other
+    // EFER and CR0 bits, including the bootloader's current paging mode.
+    unsafe {
+        write_msr(AdmittedMsr::Efer, read_msr(AdmittedMsr::Efer) | EFER_NXE);
+        write_cr0(read_cr0() | CR0_WP);
+    }
+    verify_paging_readback(read_msr(AdmittedMsr::Efer), read_cr0())
+}
+
+fn verify_paging_readback(efer: u64, cr0: u64) -> Result<(), CpuHardeningError> {
+    if efer & EFER_NXE == 0 || cr0 & CR0_WP == 0 {
+        return Err(CpuHardeningError::HardeningWriteDidNotStick);
+    }
+    Ok(())
+}
+
+/// Finish CPU setup after load_cr3. Recheck NXE and WP without rewriting
+/// them, so a failed handoff cannot be hidden by a second write.
 pub fn init() -> Result<CpuHardeningStatus, CpuHardeningError> {
     let capabilities = detect_capabilities();
     let plan = selected_boot_plan(capabilities)?;
-    // SAFETY: The plan is derived from CPUID feature bits and requires NX
-    // support before EFER.NXE is written. Optional CR4 features are enabled
+    // SAFETY: The plan is derived from CPUID. Optional CR4 features are enabled
     // only when CPUID reports support. IA32_SPEC_CTRL bits are requested only
     // when CPUID reports their controls. IA32_PRED_CMD is write-only; the
     // boot-time IBPB write can be attempted and #GP-fail if unsupported, but
     // cannot be confirmed effective by readback. This function is called
     // during the terminal single-core boot smoke after Aesynx owns CR3.
-    unsafe { apply_plan(plan) };
+    unsafe { apply_optional_controls(plan) };
     let status = read_status(capabilities, plan);
     verify_applied(plan, status)?;
     Ok(status)
@@ -259,27 +280,7 @@ const fn verify_applied(
     Ok(())
 }
 
-unsafe fn apply_plan(plan: CpuHardeningPlan) {
-    let mut efer = read_msr(AdmittedMsr::Efer);
-    if plan.enable_nx {
-        efer |= EFER_NXE;
-    }
-    // SAFETY: `AdmittedMsr::Efer` is the architectural EFER MSR and the plan
-    // enables only the NXE bit after CPUID reported NX support.
-    unsafe {
-        write_msr(AdmittedMsr::Efer, efer);
-    }
-
-    let mut cr0 = read_cr0();
-    if plan.enable_wp {
-        cr0 |= CR0_WP;
-    }
-    // SAFETY: The new CR0 value preserves all existing bits and only forces WP
-    // on, making supervisor writes respect read-only pages.
-    unsafe {
-        write_cr0(cr0);
-    }
-
+unsafe fn apply_optional_controls(plan: CpuHardeningPlan) {
     let mut cr4 = read_cr4();
     if plan.enable_umip {
         cr4 |= CR4_UMIP;

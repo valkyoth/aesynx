@@ -38,6 +38,9 @@ pub mod page_table_install;
 #[path = "page_table_smoke.rs"]
 pub mod page_table_smoke;
 #[cfg(target_os = "none")]
+#[path = "post_activation.rs"]
+mod post_activation;
+#[cfg(target_os = "none")]
 #[path = "service_queue_smoke.rs"]
 pub mod service_queue_smoke;
 #[cfg(target_os = "none")]

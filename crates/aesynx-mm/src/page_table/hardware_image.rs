@@ -81,7 +81,7 @@ impl<const TABLES: usize> X86_64PageTableImage<TABLES> {
 }
 
 impl<const TABLES: usize, const MAPPED_FRAMES: usize> PageTableMapper<TABLES, MAPPED_FRAMES> {
-    pub fn export_x86_64_hardware_table_entries(
+    pub(crate) fn export_x86_64_hardware_table_entries(
         &self,
         root_phys: PhysAddr,
         index: usize,
@@ -108,7 +108,7 @@ impl<const TABLES: usize, const MAPPED_FRAMES: usize> PageTableMapper<TABLES, MA
         Ok(true)
     }
 
-    pub fn export_x86_64_hardware_image(
+    pub(crate) fn export_x86_64_hardware_image(
         &self,
         root_phys: PhysAddr,
     ) -> Result<X86_64PageTableImage<TABLES>, PageTableError> {

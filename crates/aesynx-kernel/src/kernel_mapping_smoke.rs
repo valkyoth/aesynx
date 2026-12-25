@@ -43,8 +43,14 @@ const GUARD_PAGES: u64 = 1;
 
 pub fn run(
     info: &aesynx_boot::BootInfo<'_>,
-    layout: aesynx_kernel::kernel_mapping_policy::KernelSectionLayout,
-) -> Result<KernelMappingSmokeStatus, KernelMappingSmokeError> {
+) -> Result<
+    (
+        KernelMappingSmokeStatus,
+        crate::page_table_install::InstalledRoot,
+    ),
+    KernelMappingSmokeError,
+> {
+    let layout = crate::kernel_sections::layout();
     let stack_layout = crate::page_table_install::activation_stack_layout()
         .map_err(KernelMappingSmokeError::Install)?;
     let plan =
@@ -104,48 +110,34 @@ pub fn run(
         aesynx_mm::GenericPageFlags::kernel(aesynx_mm::PageAccess::ReadWrite),
     )?;
 
-    let report = mapper
-        .verify_kernel_mapping_policy(policy)
+    let image = mapper
+        .validate_kernel_image(
+            policy,
+            text_phys,
+            aesynx_mm::KernelVirtualRange::new(stack_layout.stack_start, stack_layout.stack_pages),
+            crate::page_table_install::activation_arena_virt(),
+        )
         .map_err(KernelMappingSmokeError::Mapper)?;
-
+    let report = image.report();
     if report.mapped_pages() != plan.mapped_pages()
         || report.reserved_pages() != plan.reserved_pages()
     {
         return Err(KernelMappingSmokeError::UnexpectedPolicy);
     }
-    if !report.text_rx()
-        || !report.rodata_read_only()
-        || !report.data_rw_nx()
-        || !report.reserved_heap_unmapped()
-        || !report.guard_page_unmapped()
-        || !report.null_page_unmapped()
-    {
-        return Err(KernelMappingSmokeError::UnexpectedPolicy);
-    }
-    verify_activation_stack_guard(&mapper, stack_layout)?;
     let arena = allocate_page_table_arena(info)?;
-    let allocated_root_phys = frame_to_phys(arena.start())?;
-    let root_phys = crate::page_table_install::activation_root_phys(info)
-        .map_err(KernelMappingSmokeError::Install)?;
     if arena.count() != POLICY_TABLES as u64 {
         return Err(KernelMappingSmokeError::UnexpectedPolicy);
     }
     // The bitmap allocation is v0.16.2 evidence that the allocator path can
     // issue page-table-sized frame runs. The live CR3 root is still the static
     // activation arena, so these must not alias.
-    if allocated_root_phys == root_phys {
+    if image.overlaps_arena(arena.start(), arena.count()) {
         return Err(KernelMappingSmokeError::UnexpectedPolicy);
     }
-    let install = crate::page_table_install::copy_mapper_to_activation_arena(root_phys, &mapper)
+    let hardware_tables_copied = image.used_tables();
+    let installed = crate::page_table_install::install(info, image)
         .map_err(KernelMappingSmokeError::Install)?;
-    let status = mapper
-        .status_checked()
-        .map_err(KernelMappingSmokeError::Mapper)?;
-    if !install.root_copied || install.tables_copied != status.used_tables() {
-        return Err(KernelMappingSmokeError::UnexpectedPolicy);
-    }
-
-    Ok(KernelMappingSmokeStatus {
+    let status = KernelMappingSmokeStatus {
         mapped_pages: report.mapped_pages(),
         reserved_pages: report.reserved_pages(),
         text_pages: plan.text_pages(),
@@ -161,41 +153,12 @@ pub fn run(
         hardware_image_ok: true,
         hardware_arena_frames: arena.count(),
         hardware_root_allocated: true,
-        hardware_tables_copied: install.tables_copied,
+        hardware_tables_copied,
         hardware_copied: true,
         kernel_stack_pages: stack_layout.stack_pages,
         kernel_stack_guard_ok: true,
-    })
-}
-
-fn verify_activation_stack_guard<const TABLES: usize, const MAPPED_FRAMES: usize>(
-    mapper: &aesynx_mm::PageTableMapper<TABLES, MAPPED_FRAMES>,
-    stack_layout: crate::page_table_install::ActivationStackLayout,
-) -> Result<(), KernelMappingSmokeError> {
-    let stack_flags = aesynx_mm::GenericPageFlags::kernel(aesynx_mm::PageAccess::ReadWrite);
-    mapper
-        .ensure_contiguous_flags(
-            stack_layout.stack_start,
-            stack_layout.stack_pages,
-            stack_flags,
-        )
-        .map_err(KernelMappingSmokeError::Mapper)?;
-    mapper
-        .ensure_kernel_space_contiguous(stack_layout.stack_start, stack_layout.stack_pages)
-        .map_err(KernelMappingSmokeError::Mapper)?;
-    mapper
-        .ensure_non_executable_contiguous(stack_layout.stack_start, stack_layout.stack_pages)
-        .map_err(KernelMappingSmokeError::Mapper)?;
-    mapper
-        .ensure_normal_memory_contiguous(stack_layout.stack_start, stack_layout.stack_pages)
-        .map_err(KernelMappingSmokeError::Mapper)?;
-    mapper
-        .ensure_local_contiguous(stack_layout.stack_start, stack_layout.stack_pages)
-        .map_err(KernelMappingSmokeError::Mapper)?;
-    mapper
-        .ensure_unmapped_contiguous(stack_layout.guard_start, stack_layout.guard_pages)
-        .map_err(KernelMappingSmokeError::Mapper)?;
-    Ok(())
+    };
+    Ok((status, installed))
 }
 
 fn allocate_page_table_arena(
@@ -248,16 +211,6 @@ fn low_direct_map_allocator_window(
     }
 
     Err(KernelMappingSmokeError::NoUsableWindow)
-}
-
-fn frame_to_phys(
-    frame: aesynx_abi::PhysFrame,
-) -> Result<aesynx_abi::PhysAddr, KernelMappingSmokeError> {
-    frame
-        .get()
-        .checked_mul(aesynx_mm::FRAME_SIZE)
-        .map(aesynx_abi::PhysAddr::new)
-        .ok_or(KernelMappingSmokeError::AddressOverflow)
 }
 
 fn map_section<const TABLES: usize, const MAPPED_FRAMES: usize>(

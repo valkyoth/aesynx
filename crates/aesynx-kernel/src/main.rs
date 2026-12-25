@@ -17,8 +17,7 @@ use aesynx_log::{LogLevel, LogMessage};
 #[cfg(all(
     target_os = "none",
     not(feature = "panic-smoke"),
-    not(feature = "exception-smoke"),
-    not(feature = "timer-smoke")
+    any(feature = "exception-smoke", not(feature = "timer-smoke"))
 ))]
 mod execution_smoke;
 #[cfg(any(target_os = "none", test))]
@@ -26,8 +25,7 @@ mod kernel_heap;
 #[cfg(all(
     target_os = "none",
     not(feature = "panic-smoke"),
-    not(feature = "exception-smoke"),
-    not(feature = "timer-smoke")
+    any(feature = "exception-smoke", not(feature = "timer-smoke"))
 ))]
 mod kernel_sections;
 #[cfg(any(
@@ -35,8 +33,7 @@ mod kernel_sections;
     all(
         target_os = "none",
         not(feature = "panic-smoke"),
-        not(feature = "exception-smoke"),
-        not(feature = "timer-smoke")
+        any(feature = "exception-smoke", not(feature = "timer-smoke"))
     )
 ))]
 mod smoke_modules;
@@ -45,8 +42,7 @@ mod smoke_modules;
     all(
         target_os = "none",
         not(feature = "panic-smoke"),
-        not(feature = "exception-smoke"),
-        not(feature = "timer-smoke")
+        any(feature = "exception-smoke", not(feature = "timer-smoke"))
     )
 ))]
 pub use smoke_modules::{
@@ -57,8 +53,7 @@ pub use smoke_modules::{
 #[cfg(all(
     target_os = "none",
     not(feature = "panic-smoke"),
-    not(feature = "exception-smoke"),
-    not(feature = "timer-smoke")
+    any(feature = "exception-smoke", not(feature = "timer-smoke"))
 ))]
 pub use smoke_modules::{
     cooperative_sched_smoke, frame_allocator_smoke, kernel_mapping_smoke, page_table_install,
@@ -83,8 +78,7 @@ mod timer_smoke_entry;
 #[cfg(all(
     target_os = "none",
     not(feature = "panic-smoke"),
-    not(feature = "exception-smoke"),
-    not(feature = "timer-smoke")
+    any(feature = "exception-smoke", not(feature = "timer-smoke"))
 ))]
 mod limine;
 
@@ -142,18 +136,8 @@ fn kernel_entry() -> ! {
 
 #[cfg(all(
     target_os = "none",
-    feature = "exception-smoke",
-    not(feature = "panic-smoke")
-))]
-fn kernel_entry() -> ! {
-    exception_smoke_entry()
-}
-
-#[cfg(all(
-    target_os = "none",
     not(feature = "panic-smoke"),
-    not(feature = "exception-smoke"),
-    not(feature = "timer-smoke")
+    any(feature = "exception-smoke", not(feature = "timer-smoke"))
 ))]
 fn kernel_entry() -> ! {
     boot_entry()
@@ -177,20 +161,8 @@ fn panic_smoke_entry() -> ! {
 
 #[cfg(all(
     target_os = "none",
-    feature = "exception-smoke",
-    not(feature = "panic-smoke")
-))]
-fn exception_smoke_entry() -> ! {
-    diagnostics::set_boot_phase(BootPhase::ExceptionSmoke);
-    write_diagnostic(LogLevel::Info, "exception smoke starting");
-    aesynx_arch_x86_64::exceptions::trigger_page_fault_smoke()
-}
-
-#[cfg(all(
-    target_os = "none",
     not(feature = "panic-smoke"),
-    not(feature = "exception-smoke"),
-    not(feature = "timer-smoke")
+    any(feature = "exception-smoke", not(feature = "timer-smoke"))
 ))]
 fn boot_entry() -> ! {
     let mut scratch = limine::EarlyBootScratch::new();
@@ -199,7 +171,7 @@ fn boot_entry() -> ! {
         Ok(info) => {
             diagnostics::set_boot_phase(BootPhase::BootInfoNormalized);
             write_diagnostic(LogLevel::Info, "bootinfo normalized");
-            match aesynx_kernel::boot_summary(&info) {
+            let installed = match aesynx_kernel::boot_summary(&info) {
                 Ok(summary) => {
                     aesynx_arch_x86_64::serial::write_str("Aesynx: booting\n");
                     aesynx_arch_x86_64::serial::write_str(summary.arch_label);
@@ -313,8 +285,8 @@ fn boot_entry() -> ! {
                             aesynx_arch_x86_64::X86_64::halt_forever();
                         }
                     }
-                    match kernel_mapping_smoke::run(&info, kernel_sections::layout()) {
-                        Ok(status) => {
+                    match kernel_mapping_smoke::run(&info) {
+                        Ok((status, installed)) => {
                             aesynx_arch_x86_64::serial_println!(
                                 "paging-policy-model mapped_pages={} reserved_pages={} text_pages={} rodata_pages={} data_pages={} section_layout_ok={} text_rx_ok={} rodata_read_only_ok={} data_rw_nx_ok={} heap_reserved_ok={} guard_page_ok={} null_page_ok={} hardware_image_ok={} hardware_arena_frames={} hardware_root_allocated={} hardware_tables_copied={} hardware_copied={} kernel_stack_pages={} kernel_stack_guard_ok={}",
                                 status.mapped_pages,
@@ -341,6 +313,7 @@ fn boot_entry() -> ! {
                             aesynx_arch_x86_64::serial::write_str(
                                 "[TEST] paging-policy-model=ok\n",
                             );
+                            installed
                         }
                         Err(error) => {
                             aesynx_arch_x86_64::serial_println!(
@@ -359,13 +332,14 @@ fn boot_entry() -> ! {
                     aesynx_arch_x86_64::serial::write_str("[TEST] memory-map=fail\n");
                     aesynx_arch_x86_64::X86_64::halt_forever();
                 }
-            }
+            };
             aesynx_arch_x86_64::serial::write_str("[TEST] bootinfo=ok\n");
             aesynx_arch_x86_64::serial::write_str("[TEST] boot=ok\n");
             diagnostics::set_boot_phase(BootPhase::Running);
-            match page_table_install::activation_root_phys(&info).and_then(|root| {
-                page_table_install::activate_kernel_address_space_and_halt(root, &KERNEL_ALLOCATOR)
-            }) {
+            match page_table_install::activate_kernel_address_space_and_halt(
+                installed,
+                &KERNEL_ALLOCATOR,
+            ) {
                 Ok(never) => match never {},
                 Err(error) => {
                     aesynx_arch_x86_64::serial_println!("kernel-cr3 error={:?}", error);

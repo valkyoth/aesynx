@@ -82,13 +82,22 @@ impl EarlyRegisterSnapshot {
 
     #[must_use]
     pub const fn cr3_page_matches(self, phys: PhysAddr) -> bool {
-        (self.cr3 & !PAGE_OFFSET_MASK) == (phys.get() & !PAGE_OFFSET_MASK)
+        self.cr3_in_frames(phys, 1)
+    }
+
+    #[must_use]
+    pub const fn cr3_in_frames(self, start: PhysAddr, frames: u64) -> bool {
+        let current = self.cr3 / (PAGE_OFFSET_MASK + 1);
+        let first = start.get() / (PAGE_OFFSET_MASK + 1);
+        current >= first && current - first < frames
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Cr3LoadError {
     MisalignedRoot,
+    PagingControls(crate::cpu_hardening::CpuHardeningError),
+    RootMismatch,
 }
 
 /// Load CR3 with a page-aligned x86_64 page-table root.
@@ -98,11 +107,14 @@ pub enum Cr3LoadError {
 /// The caller must guarantee that `root` points to a valid level-4 x86_64 page
 /// table that maps the currently executing instruction stream, the active
 /// stack, and every static/data object touched after the switch. The table must
-/// remain live for as long as CR3 references it.
+/// remain live for as long as CR3 references it. The current mappings must
+/// support NXE and supervisor write protection. A readback mismatch after
+/// the write is terminal, not a guarantee that the old root is still active.
 pub unsafe fn load_cr3(root: PhysAddr) -> Result<(), Cr3LoadError> {
     if root.get() & PAGE_OFFSET_MASK != 0 {
         return Err(Cr3LoadError::MisalignedRoot);
     }
+    crate::cpu_hardening::prepare_paging().map_err(Cr3LoadError::PagingControls)?;
     // SAFETY: The caller upholds the architectural validity and lifetime of
     // the page-table root. This instruction changes address translation state
     // but does not dereference Rust pointers directly.
@@ -113,7 +125,15 @@ pub unsafe fn load_cr3(root: PhysAddr) -> Result<(), Cr3LoadError> {
             options(nostack, preserves_flags)
         );
     }
-    Ok(())
+    verify_loaded_root(EarlyRegisterSnapshot::capture(), root)
+}
+
+fn verify_loaded_root(snapshot: EarlyRegisterSnapshot, root: PhysAddr) -> Result<(), Cr3LoadError> {
+    if snapshot.cr3_page_matches(root) {
+        Ok(())
+    } else {
+        Err(Cr3LoadError::RootMismatch)
+    }
 }
 
 impl fmt::Debug for EarlyRegisterSnapshot {
@@ -280,6 +300,28 @@ mod tests {
         assert!(snapshot.cr3_page_matches(PhysAddr::new(0x1234_5000)));
         assert!(snapshot.cr3_page_matches(PhysAddr::new(0x1234_5fff)));
         assert!(!snapshot.cr3_page_matches(PhysAddr::new(0x1234_6000)));
+        assert!(snapshot.cr3_in_frames(PhysAddr::new(0x1234_2000), 4));
+        assert!(!snapshot.cr3_in_frames(PhysAddr::new(0x1234_1000), 4));
+        assert!(!snapshot.cr3_in_frames(PhysAddr::new(0x1234_6000), 4));
+        assert!(!snapshot.cr3_in_frames(PhysAddr::new(0x1234_5000), 0));
+    }
+
+    #[test]
+    fn cr3_readback_requires_the_requested_root_frame() {
+        let snapshot = EarlyRegisterSnapshot {
+            stack_pointer: 0,
+            frame_pointer: 0,
+            rflags: 0,
+            cr3: 0x1234_5018,
+        };
+        assert_eq!(
+            super::verify_loaded_root(snapshot, PhysAddr::new(0x1234_5000)),
+            Ok(())
+        );
+        assert_eq!(
+            super::verify_loaded_root(snapshot, PhysAddr::new(0x1234_6000)),
+            Err(Cr3LoadError::RootMismatch)
+        );
     }
 
     #[test]

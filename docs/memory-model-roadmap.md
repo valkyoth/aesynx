@@ -328,9 +328,12 @@ bounded page-table mapper model, BootInfo fuzz/property evidence, and the v0.16
 kernel mapping policy by adding an audited x86_64 hardware-shaped page-table
 image export, streaming the used tables into a page-aligned static kernel
 activation arena, switching to a private kernel activation stack, loading the
-Aesynx-owned CR3 root, and requiring post-switch QEMU evidence. The required
-next step is explicit: enable CPU hardening and stack guards, then keep moving
-heap and later address-space work behind live hardware-enforced memory
-isolation. The roadmap exists so the next allocator and mapper decisions move
+Aesynx-owned CR3 root, and requiring post-switch QEMU evidence. The activation
+stack has had a guard page since v0.16.3. Current boot also checks NXE and WP
+before the switch, verifies the active root and both controls afterwards, and
+tests a deliberate page fault under that root in the exception smoke.
+The bitmap allocation is a separate rehearsal, not the live root. Dynamic
+page-table ownership and guarded per-task stacks remain future work.
+The roadmap exists so the next allocator and mapper decisions move
 toward the clean-slate Aesynx model instead of copying old process/file
 assumptions by default.
