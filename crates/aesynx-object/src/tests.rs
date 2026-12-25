@@ -275,18 +275,18 @@ fn registry_revocation_epoch_store_invalidates_stale_capabilities()
         .map_err(|_| ObjectRegistryError::ObjectNotFound)?;
 
     assert_eq!(
-        registry.revoke_object_live(
-            cap,
-            endpoint.object_id(),
-            endpoint.generation(),
-            endpoint.revocation_epoch(),
-        ),
+        registry.revoke_object_live(cap, endpoint.object_id()),
         Ok(1)
     );
     assert_eq!(
         registry.resolve_capability(cap, CapPerms::READ),
         Err(ObjectRegistryError::Revoked)
     );
+    assert_eq!(
+        registry.revoke_object_live(cap, endpoint.object_id()),
+        Err(RevocationError::AuthorityRevoked)
+    );
+    assert_eq!(registry.get(endpoint.object_id())?.revocation_epoch(), 1);
 
     Ok(())
 }
@@ -310,12 +310,7 @@ fn registry_revocation_epoch_overflow_fails_without_mutation() -> Result<(), Obj
         .map_err(|_| ObjectRegistryError::ObjectNotFound)?;
 
     assert_eq!(
-        registry.revoke_object_live(
-            cap,
-            endpoint.object_id(),
-            endpoint.generation(),
-            endpoint.revocation_epoch(),
-        ),
+        registry.revoke_object_live(cap, endpoint.object_id()),
         Err(RevocationError::StoreUnavailable)
     );
     assert_eq!(

@@ -1,7 +1,7 @@
 use aesynx_abi::{CoreId, ObjectId};
 use aesynx_cap::{
     CapKind, CapPerms, Capability, LiveAuthorityError, LiveAuthorityState, LiveAuthorityView,
-    RevocationEpochStore, RevocationError,
+    RevocationEpochStore, RevocationError, ensure_revoke_authority,
 };
 
 use crate::{KernelObject, ObjectRecord, ObjectType};
@@ -200,13 +200,22 @@ impl<const CAPACITY: usize> LiveAuthorityView for ObjectRegistry<CAPACITY> {
 }
 
 impl<const CAPACITY: usize> RevocationEpochStore for ObjectRegistry<CAPACITY> {
-    fn increment_epoch(&mut self, object_id: ObjectId) -> Result<u64, RevocationError> {
+    fn revoke_object_live(
+        &mut self,
+        authority: &Capability,
+        object_id: ObjectId,
+    ) -> Result<u64, RevocationError> {
+        ensure_revoke_authority(authority, object_id)?;
         let slot = self
             .live_slot(object_id)
             .map_err(|_| RevocationError::StoreUnavailable)?;
         let Some(record) = self.slots[slot] else {
             return Err(RevocationError::StoreUnavailable);
         };
+        if !cap_kind_matches(record, authority.kind()) {
+            return Err(RevocationError::WrongObject);
+        }
+        authority.validate_live(record.generation(), record.revocation_epoch())?;
         let next_epoch = record
             .revocation_epoch()
             .checked_add(1)

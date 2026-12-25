@@ -80,9 +80,10 @@ pub fn run() -> Result<CapabilityIpcSmokeStatus, CapabilityIpcSmokeError> {
     let grant_message_ok = grant_message.header().kind() == MessageKind::GrantCap
         && grant_message.header().seq() == grant_seq
         && grant_message.payload() == MessagePayload::Cap(receiver_cap);
-    let receiver_read_ok = receiver.check(receiver_cap, CapPerms::READ).is_ok();
-    let receiver_write_denied = receiver.check(receiver_cap, CapPerms::WRITE).map(|_| ())
-        == Err(CapTableError::MissingPermission);
+    let granted = receiver.get(receiver_cap)?;
+    let receiver_read_ok = registry.resolve_capability(granted, CapPerms::READ) == Ok(object);
+    let receiver_write_denied = registry.resolve_capability(granted, CapPerms::WRITE)
+        == Err(ObjectRegistryError::MissingPermission);
     let receiver_occupied = receiver.occupied_slots();
 
     let sender_missing_grant_denied = sender.grant_to_table_with_audit(
@@ -95,12 +96,7 @@ pub fn run() -> Result<CapabilityIpcSmokeStatus, CapabilityIpcSmokeError> {
 
     let root_cap = sender.get(root)?;
     let revoked_epoch = registry
-        .revoke_object_live(
-            root_cap,
-            object.object_id(),
-            object.generation(),
-            object.revocation_epoch(),
-        )
+        .revoke_object_live(root_cap, object.object_id())
         .map_err(CapabilityIpcSmokeError::Revoke)?;
     let revoke_seq = send_message(
         &mut queue,
@@ -123,18 +119,8 @@ pub fn run() -> Result<CapabilityIpcSmokeStatus, CapabilityIpcSmokeError> {
             .map_err(CapabilityIpcSmokeError::Object)?
             .revocation_epoch()
             == revoked_epoch;
-    let receiver_revoked = receiver
-        .get(receiver_cap)
-        .map_err(CapabilityIpcSmokeError::Cap)
-        .and_then(|cap| {
-            registry
-                .resolve_capability(cap, CapPerms::READ)
-                .map(|_| ())
-                .map_err(CapabilityIpcSmokeError::Object)
-        })
-        == Err(CapabilityIpcSmokeError::Object(
-            ObjectRegistryError::Revoked,
-        ));
+    let receiver_revoked = registry.resolve_capability(receiver.get(receiver_cap)?, CapPerms::READ)
+        == Err(ObjectRegistryError::Revoked);
     let grant_audit_seen = audit.seen(CapAuditAction::Grant);
 
     if !(grant_message_ok

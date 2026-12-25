@@ -1,6 +1,98 @@
 use super::*;
 
 #[test]
+fn registry_requires_object_and_revoke_permission() -> Result<(), ObjectRegistryError> {
+    let mut registry = ObjectRegistry::<2>::new();
+    let first = registry.create(ObjectCreate::endpoint(object_id(1), owner(0)))?;
+    let other = registry.create(ObjectCreate::endpoint(object_id(2), owner(0)))?;
+    let mut table = CapabilityTable::<2>::new();
+    for (perms, target, expected) in [
+        (
+            CapPerms::READ,
+            first,
+            RevocationError::MissingRevokePermission,
+        ),
+        (CapPerms::REVOKE, other, RevocationError::WrongObject),
+    ] {
+        let id = mint(
+            &mut table,
+            first.object_id(),
+            CapKind::Endpoint,
+            perms,
+            first.generation(),
+            first.revocation_epoch(),
+        )?;
+        let cap = table
+            .get(id)
+            .map_err(|_| ObjectRegistryError::ObjectNotFound)?;
+        assert_eq!(
+            registry.revoke_object_live(cap, target.object_id()),
+            Err(expected)
+        );
+        assert_eq!(registry.get(first.object_id())?, first);
+        assert_eq!(registry.get(other.object_id())?, other);
+    }
+    Ok(())
+}
+
+#[test]
+fn mismatched_kind_cannot_advance_a_live_object_epoch() -> Result<(), ObjectRegistryError> {
+    let mut registry = ObjectRegistry::<1>::new();
+    let endpoint = registry.create(ObjectCreate::endpoint(object_id(1), owner(0)))?;
+    let mut table = CapabilityTable::<1>::new();
+    let id = mint(
+        &mut table,
+        endpoint.object_id(),
+        CapKind::Memory,
+        CapPerms::REVOKE,
+        endpoint.generation(),
+        endpoint.revocation_epoch(),
+    )?;
+    let cap = table
+        .get(id)
+        .map_err(|_| ObjectRegistryError::ObjectNotFound)?;
+    assert_eq!(
+        registry.revoke_object_live(cap, endpoint.object_id()),
+        Err(RevocationError::WrongObject)
+    );
+    assert_eq!(registry.get(endpoint.object_id())?, endpoint);
+    Ok(())
+}
+
+#[test]
+fn registry_can_retire_the_last_epoch_only_once() -> Result<(), ObjectRegistryError> {
+    let mut registry = ObjectRegistry::<1>::new();
+    let endpoint = registry.create(
+        ObjectCreate::endpoint(object_id(1), owner(0)).with_revocation_epoch(u64::MAX - 1),
+    )?;
+    let mut table = CapabilityTable::<1>::new();
+    let id = mint(
+        &mut table,
+        endpoint.object_id(),
+        CapKind::Endpoint,
+        CapPerms::REVOKE,
+        endpoint.generation(),
+        endpoint.revocation_epoch(),
+    )?;
+    let cap = table
+        .get(id)
+        .map_err(|_| ObjectRegistryError::ObjectNotFound)?;
+    assert_eq!(
+        registry.revoke_object_live(cap, endpoint.object_id()),
+        Ok(u64::MAX)
+    );
+    assert_eq!(
+        registry.revoke_object_live(cap, endpoint.object_id()),
+        Err(RevocationError::AuthorityRevoked)
+    );
+    assert_eq!(
+        registry.get(endpoint.object_id())?.revocation_epoch(),
+        u64::MAX
+    );
+    Ok(())
+}
+
+#[test]
 fn recreating_an_id_in_another_slot_does_not_restore_old_access() -> Result<(), ObjectRegistryError>
 {
     let mut registry = ObjectRegistry::<2>::new();
@@ -11,7 +103,7 @@ fn recreating_an_id_in_another_slot_does_not_restore_old_access() -> Result<(), 
         &mut table,
         first.object_id(),
         CapKind::Endpoint,
-        CapPerms::READ,
+        CapPerms::READ.union(CapPerms::REVOKE),
         first.generation(),
         first.revocation_epoch(),
     )?;
@@ -29,6 +121,11 @@ fn recreating_an_id_in_another_slot_does_not_restore_old_access() -> Result<(), 
         Err(ObjectRegistryError::StaleObjectGeneration)
     );
     assert!(replacement.generation() > first.generation());
+    assert_eq!(
+        registry.revoke_object_live(old_cap, replacement.object_id()),
+        Err(RevocationError::StaleAuthority)
+    );
+    assert_eq!(registry.get(replacement.object_id())?, replacement);
     assert_eq!(registry.get(other.object_id())?, other);
 
     let new = mint(
