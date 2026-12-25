@@ -8,6 +8,8 @@ use aesynx_cap::{
 
 use crate::{KernelObject, ObjectCreate, ObjectRegistry, ObjectRegistryError};
 
+mod reuse;
+
 #[derive(Default)]
 struct MintAudit(Option<CapAuditEvent>);
 
