@@ -82,6 +82,17 @@ mod timer_smoke_entry;
 ))]
 mod limine;
 
+#[cfg(any(
+    all(test, target_pointer_width = "64"),
+    all(
+        target_os = "none",
+        not(feature = "panic-smoke"),
+        any(feature = "exception-smoke", not(feature = "timer-smoke"))
+    )
+))]
+#[path = "limine/validation.rs"]
+mod limine_validation;
+
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {

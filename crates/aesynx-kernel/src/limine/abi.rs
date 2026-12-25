@@ -1,4 +1,3 @@
-pub(super) const X86_64_KERNEL_VMA_MIN: u64 = 0xffff_8000_0000_0000;
 pub(super) const LIMINE_REQUEST_REVISION: u64 = 0;
 
 pub(super) const LIMINE_MEMMAP_USABLE: u64 = 0;

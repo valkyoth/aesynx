@@ -3,7 +3,12 @@ use aesynx_boot::{
     ArchKind, BootInfo, BootMetadata, FramebufferInfo, HhdmInfo, KernelImageInfo,
     MAX_EARLY_MEMORY_REGIONS, MemoryRegion, MemoryRegionKind, PlatformKind,
 };
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::AtomicBool;
+
+use crate::limine_validation::{
+    claim_bootinfo_normalization_once, limine_response_revision_compatible,
+    valid_handoff_array_ptr, valid_handoff_virt,
+};
 
 mod abi;
 use self::abi::{
@@ -50,7 +55,9 @@ pub enum LimineError {
 }
 
 pub fn normalize<'a>(scratch: &'a mut EarlyBootScratch) -> Result<BootInfo<'a>, LimineError> {
-    claim_bootinfo_normalization_once()?;
+    if !claim_bootinfo_normalization_once(&BOOTINFO_NORMALIZED) {
+        return Err(LimineError::AlreadyNormalized);
+    }
 
     if !base_revision_supported() {
         return Err(LimineError::UnsupportedBaseRevision);
@@ -73,18 +80,6 @@ pub fn normalize<'a>(scratch: &'a mut EarlyBootScratch) -> Result<BootInfo<'a>, 
     .map_err(|_error| LimineError::BootInfoInvalid)
 }
 
-fn claim_bootinfo_normalization_once() -> Result<(), LimineError> {
-    if BOOTINFO_NORMALIZED.swap(true, Ordering::AcqRel) {
-        return Err(LimineError::AlreadyNormalized);
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-fn reset_bootinfo_normalization_for_test() {
-    BOOTINFO_NORMALIZED.store(false, Ordering::Release);
-}
-
 fn base_revision_supported() -> bool {
     // SAFETY: `BASE_REVISION` is a Limine-owned static tag. The bootloader writes
     // the third field before entering `_start`; reading it by raw pointer avoids
@@ -104,13 +99,8 @@ fn read_memory_regions(
     // SAFETY: Limine fills `MEMMAP_REQUEST.response` before `_start`. The request
     // static lives in the retained Limine request section and is not mutated by
     // Aesynx after handoff.
-    let response = unsafe {
-        request_response::<LimineMemmapResponse>(
-            abi::memmap_request_ptr(),
-            abi::X86_64_KERNEL_VMA_MIN,
-        )
-    }
-    .ok_or(LimineError::MissingMemoryMap)?;
+    let response = unsafe { request_response::<LimineMemmapResponse>(abi::memmap_request_ptr()) }
+        .ok_or(LimineError::MissingMemoryMap)?;
 
     if !limine_response_revision_compatible(response.revision, abi::LIMINE_REQUEST_REVISION) {
         return Err(LimineError::UnsupportedMemoryMapRevision);
@@ -126,7 +116,7 @@ fn read_memory_regions(
     }
 
     let entries = response.entries as *const *const LimineMemmapEntry;
-    if !valid_handoff_array_ptr(entries, abi::X86_64_KERNEL_VMA_MIN) {
+    if !valid_handoff_array_ptr(entries, count) {
         return Err(LimineError::MissingMemoryMap);
     }
 
@@ -139,12 +129,11 @@ fn read_memory_regions(
         // SAFETY: Limine supplied this pointer through the bounded memmap
         // entries array. `limine_ref` performs null and alignment checks before
         // creating a reference.
-        let entry =
-            if let Some(entry) = unsafe { limine_ref(entry_ptr, abi::X86_64_KERNEL_VMA_MIN) } {
-                entry
-            } else {
-                return Err(LimineError::NullMemoryRegion);
-            };
+        let entry = if let Some(entry) = unsafe { limine_ref(entry_ptr) } {
+            entry
+        } else {
+            return Err(LimineError::NullMemoryRegion);
+        };
 
         output[index] = MemoryRegion::new(
             PhysAddr::new(entry.base),
@@ -161,10 +150,7 @@ fn read_kernel_image() -> Result<KernelImageInfo, LimineError> {
     // SAFETY: Limine fills `EXECUTABLE_ADDRESS_REQUEST.response` before `_start`.
     // The response contains plain address values and is read-only after handoff.
     let response = unsafe {
-        request_response::<LimineExecutableAddressResponse>(
-            abi::executable_address_request_ptr(),
-            abi::X86_64_KERNEL_VMA_MIN,
-        )
+        request_response::<LimineExecutableAddressResponse>(abi::executable_address_request_ptr())
     }
     .ok_or(LimineError::MissingExecutableAddress)?;
 
@@ -182,9 +168,9 @@ fn read_kernel_image() -> Result<KernelImageInfo, LimineError> {
 fn read_hhdm() -> Result<Option<HhdmInfo>, LimineError> {
     // SAFETY: Limine fills `HHDM_REQUEST.response` before `_start` when the
     // feature is available. A missing response is represented as null.
-    let Some(response) = (unsafe {
-        request_response::<LimineHhdmResponse>(abi::hhdm_request_ptr(), abi::X86_64_KERNEL_VMA_MIN)
-    }) else {
+    let Some(response) =
+        (unsafe { request_response::<LimineHhdmResponse>(abi::hhdm_request_ptr()) })
+    else {
         return Ok(None);
     };
 
@@ -192,7 +178,7 @@ fn read_hhdm() -> Result<Option<HhdmInfo>, LimineError> {
         return Err(LimineError::UnsupportedHhdmRevision);
     }
 
-    if !valid_handoff_virt(response.offset, abi::X86_64_KERNEL_VMA_MIN) {
+    if !valid_handoff_virt(response.offset) {
         return Err(LimineError::InvalidHhdm);
     }
 
@@ -202,12 +188,9 @@ fn read_hhdm() -> Result<Option<HhdmInfo>, LimineError> {
 fn read_framebuffer() -> Result<Option<FramebufferInfo>, LimineError> {
     // SAFETY: Limine fills `FRAMEBUFFER_REQUEST.response` before `_start` when
     // the feature is available. A missing response is represented as null.
-    let Some(response) = (unsafe {
-        request_response::<LimineFramebufferResponse>(
-            abi::framebuffer_request_ptr(),
-            abi::X86_64_KERNEL_VMA_MIN,
-        )
-    }) else {
+    let Some(response) =
+        (unsafe { request_response::<LimineFramebufferResponse>(abi::framebuffer_request_ptr()) })
+    else {
         return Ok(None);
     };
 
@@ -220,7 +203,7 @@ fn read_framebuffer() -> Result<Option<FramebufferInfo>, LimineError> {
     }
 
     let framebuffers = response.framebuffers as *const *const LimineFramebuffer;
-    if framebuffers.is_null() || !framebuffers.is_aligned() {
+    if !valid_handoff_array_ptr(framebuffers, 1) {
         return Err(LimineError::InvalidFramebuffer);
     }
 
@@ -231,9 +214,7 @@ fn read_framebuffer() -> Result<Option<FramebufferInfo>, LimineError> {
     // SAFETY: Limine supplied this pointer through the framebuffer array.
     // `limine_ref` performs null and alignment checks before creating a
     // reference.
-    let framebuffer = if let Some(framebuffer) =
-        unsafe { limine_ref(framebuffer_ptr, abi::X86_64_KERNEL_VMA_MIN) }
-    {
+    let framebuffer = if let Some(framebuffer) = unsafe { limine_ref(framebuffer_ptr) } {
         framebuffer
     } else {
         return Err(LimineError::InvalidFramebuffer);
@@ -248,7 +229,7 @@ fn read_framebuffer() -> Result<Option<FramebufferInfo>, LimineError> {
     // the same access convention as request responses.
     let framebuffer_address = unsafe { core::ptr::addr_of!(framebuffer.address).read_volatile() };
     let base = framebuffer_address as usize as u64;
-    if !valid_handoff_virt(base, abi::X86_64_KERNEL_VMA_MIN) {
+    if !valid_handoff_virt(base) {
         return Err(LimineError::InvalidFramebuffer);
     }
     let width =
@@ -269,9 +250,9 @@ fn read_framebuffer() -> Result<Option<FramebufferInfo>, LimineError> {
 fn read_rsdp() -> Result<Option<VirtAddr>, LimineError> {
     // SAFETY: Limine fills `RSDP_REQUEST.response` before `_start` when the
     // feature is available. A missing response is represented as null.
-    let Some(response) = (unsafe {
-        request_response::<LimineRsdpResponse>(abi::rsdp_request_ptr(), abi::X86_64_KERNEL_VMA_MIN)
-    }) else {
+    let Some(response) =
+        (unsafe { request_response::<LimineRsdpResponse>(abi::rsdp_request_ptr()) })
+    else {
         return Ok(None);
     };
 
@@ -292,7 +273,7 @@ fn read_rsdp() -> Result<Option<VirtAddr>, LimineError> {
     // access convention as request responses.
     let rsdp_address = unsafe { core::ptr::addr_of!(response.address).read_volatile() };
     let address = rsdp_address as usize as u64;
-    if !valid_handoff_virt(address, abi::X86_64_KERNEL_VMA_MIN) {
+    if !valid_handoff_virt(address) {
         return Err(LimineError::InvalidRsdp);
     }
 
@@ -314,17 +295,7 @@ fn map_memory_region_kind(kind: u64) -> MemoryRegionKind {
     }
 }
 
-const fn limine_response_revision_compatible(
-    response_revision: u64,
-    request_revision: u64,
-) -> bool {
-    response_revision >= request_revision
-}
-
-unsafe fn request_response<T>(
-    request: *const abi::LimineRequest,
-    min_kernel_vma: u64,
-) -> Option<&'static T> {
+unsafe fn request_response<T>(request: *const abi::LimineRequest) -> Option<&'static T> {
     // SAFETY: The caller provides the address of a live Limine request static.
     // Reading the response word is volatile because the bootloader wrote it
     // outside Rust's aliasing model before transferring control to `_start`.
@@ -333,15 +304,11 @@ unsafe fn request_response<T>(
     // SAFETY: A non-null, aligned response pointer is owned by Limine and
     // remains valid in bootloader-reclaimable memory during this early boot
     // normalization phase.
-    unsafe { limine_ref(response, min_kernel_vma) }
+    unsafe { limine_ref(response) }
 }
 
-unsafe fn limine_ref<T>(ptr: *const T, min_kernel_vma: u64) -> Option<&'static T> {
-    if ptr.is_null() || !ptr.is_aligned() {
-        return None;
-    }
-
-    if !valid_handoff_virt(ptr as usize as u64, min_kernel_vma) {
+unsafe fn limine_ref<T>(ptr: *const T) -> Option<&'static T> {
+    if !valid_handoff_array_ptr(ptr, 1) {
         return None;
     }
 
@@ -350,20 +317,6 @@ unsafe fn limine_ref<T>(ptr: *const T, min_kernel_vma: u64) -> Option<&'static T
     // against null, misaligned, and lower-half pointers before creating a
     // reference.
     Some(unsafe { &*ptr })
-}
-
-fn valid_handoff_array_ptr<T>(ptr: *const T, min_kernel_vma: u64) -> bool {
-    !ptr.is_null() && ptr.is_aligned() && valid_handoff_virt(ptr as usize as u64, min_kernel_vma)
-}
-
-const fn valid_handoff_virt(address: u64, min_kernel_vma: u64) -> bool {
-    address >= min_kernel_vma && is_canonical_address(address)
-}
-
-const fn is_canonical_address(address: u64) -> bool {
-    let sign_bit = (address >> 47) & 1;
-    let upper = address >> 48;
-    (sign_bit == 0 && upper == 0) || (sign_bit == 1 && upper == 0xffff)
 }
 
 fn kernel_virt_end() -> u64 {
@@ -375,6 +328,3 @@ fn kernel_virt_end() -> u64 {
     // address does not read memory or create a mutable alias.
     core::ptr::addr_of!(__kernel_end) as u64
 }
-
-#[cfg(test)]
-mod tests;

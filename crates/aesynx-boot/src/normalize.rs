@@ -192,6 +192,7 @@ mod tests {
 
     use aesynx_abi::{PhysAddr, VirtAddr};
 
+    mod coverage;
     mod region_limit;
 
     use crate::{
