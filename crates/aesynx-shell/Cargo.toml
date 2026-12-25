@@ -6,8 +6,5 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
-[dependencies]
-aesynx-rt.workspace = true
-
 [lints]
 workspace = true

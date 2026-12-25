@@ -22,7 +22,7 @@ aesynx-object.workspace = true
 aesynx-sched.workspace = true
 aesynx-sync.workspace = true
 aesynx-telemetry.workspace = true
-aesynx-time.workspace = true
+aesynx-time = { workspace = true, optional = true }
 
 [features]
 default = []
@@ -30,7 +30,7 @@ exception-smoke = []
 panic-smoke = []
 strict-cpu-hardening = ["aesynx-arch-x86_64/strict-cpu-hardening"]
 smp = ["aesynx-arch-x86_64/smp"]
-timer-smoke = []
+timer-smoke = ["dep:aesynx-time"]
 
 [lints]
 workspace = true

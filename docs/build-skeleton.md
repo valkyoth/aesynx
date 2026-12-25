@@ -15,13 +15,13 @@ The repository contains the first x86_64 kernel build shape:
 
 ## Stable Rust Rule
 
-Aesynx targets Rust stable `1.96.0`. Custom JSON targets usually require a
+Aesynx targets Rust stable `1.101.0`. Custom JSON targets usually require a
 `build-std` path for `core`, and that is not enabled as the default project
 path yet. Until the boot pipeline is ready, `cargo xtask build-kernel` performs
 the stable host validation for `aesynx-kernel` and verifies that the custom
 target, linker, and Cargo config files contain the required release markers.
 
-Confirmed with Cargo `1.96.0`: `cargo build -Z build-std=core --target
+Confirmed with Cargo `1.101.0`: `cargo build -Z build-std=core --target
 targets/x86_64-unknown-aesynx.json -p aesynx-kernel` is still rejected on the
 stable channel. The project should not rely on that path unless a future
 milestone explicitly documents a nightly exception or a stable alternative.

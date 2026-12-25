@@ -187,7 +187,7 @@ Fuzz and property gates:
 | Area | Status | Notes |
 | --- | --- | --- |
 | Rust workspace | Active | Modular crate layout with no root `src/` implementation pile. |
-| Toolchain | Active | Stable Rust `1.96.0`, edition 2024, resolver `3`, and `x86_64-unknown-none` for the first boot ELF. |
+| Toolchain | Active | Stable Rust `1.101.0`, edition 2024, resolver `3`, and `x86_64-unknown-none` for the first boot ELF. |
 | Kernel crate policy | Active | Crates under `crates/` must be `no_std`, deny unsafe by default, and avoid external dependencies without exceptions. |
 | Capability model | Tagged | `v0.22.0`; private non-copy authority values, checked `CapId` slot/generation layout, fixed-capacity kernel capability table, permission validation, audited derive/grant/revoke paths, slot generation stale-id rejection, revoke authority checks, redacted capability/table/audit debug output, cap-fault telemetry, and memory-map authorization based on capability kind, range, and `MAP`/READ/WRITE/EXECUTE permissions. |
 | Object model | Tagged | `v0.23.0`; host-side `aesynx-object-model` crate with nonzero redacted object IDs, explicit object kinds, immutable node metadata, duplicate/self-reference rejection, append-only graph insertion, missing-reference rejection, and reachability over references plus predecessor links. |

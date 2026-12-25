@@ -78,7 +78,7 @@ impl CoreTelemetry {
     pub fn record_cap_fault(&self, kind: CapFaultKind) -> Result<CapFaultEvent, TelemetryError> {
         let previous = self
             .cap_faults
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 value.checked_add(1)
             })
             .map_err(|_| TelemetryError::CounterOverflow)?;

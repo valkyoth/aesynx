@@ -23,28 +23,30 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
         run: rustup show
 
       - name: Install security tools
         run: |
-          cargo install --locked cargo-deny
-          cargo install --locked cargo-audit
+          cargo install --locked cargo-deny --version 0.22.3
+          cargo install --locked cargo-audit --version 0.23.0
 
       - name: Install optional SBOM tool
         run: cargo install --locked cargo-sbom --version 0.10.0
 
       - name: Install boot smoke tools
+        env:
+          LIMINE_VERSION: "12.12.0"
+          LIMINE_SHA256: 8c231fc8de9b7e89fce9ba0b9876af0d0000b82b4183662676e4c6189ea6aa23
         run: |
           sudo apt-get update
           sudo apt-get install -y clang gawk lld llvm mtools nasm qemu-system-x86 xorriso
-          curl -sSfL https://github.com/Limine-Bootloader/Limine/releases/download/v12.3.2/limine-12.3.2.tar.gz -o /tmp/limine-12.3.2.tar.gz
-          printf '%s  %s\n' 'c505283106eaddfa5bbc56d8c1b1cf333d12654dcb37f80e685d3576e8702865' '/tmp/limine-12.3.2.tar.gz' | sha256sum -c -
-          mkdir -p /tmp/limine-12.3.2
-          tar -xzf /tmp/limine-12.3.2.tar.gz -C /tmp/limine-12.3.2 --strip-components=1
-          cd /tmp/limine-12.3.2
+          cd "$(mktemp -d)"
+          curl -fsSL "https://github.com/Limine-Bootloader/Limine/releases/download/v$LIMINE_VERSION/limine-$LIMINE_VERSION.tar.gz" -o limine.tar.gz
+          printf '%s  limine.tar.gz\n' "$LIMINE_SHA256" | sha256sum -c -
+          tar -xzf limine.tar.gz --strip-components=1
           llvm-objcopy --version
           OBJCOPY_FOR_TARGET=llvm-objcopy ./configure --enable-bios --enable-bios-cd --enable-uefi-x86-64 --enable-uefi-cd
           make -j"$(nproc)"

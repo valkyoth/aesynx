@@ -96,7 +96,7 @@ These rules apply from the first commit.
 
 Baseline toolchain:
 
-- Rust stable `1.96.0`.
+- Rust stable `1.101.0`.
 - Edition 2024.
 - Workspace resolver `3`.
 - `rust-src` is installed for `no_std` and target work.

@@ -165,9 +165,6 @@ dependencies = [
 [[package]]
 name = "aesynx-shell"
 version = "0.1.0"
-dependencies = [
- "aesynx-rt",
-]
 
 [[package]]
 name = "aesynx-sync"

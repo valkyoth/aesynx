@@ -149,7 +149,7 @@ impl TickCounter {
     pub fn record_tick(&self, core: CoreId, timestamp: u64) -> Result<TimerTick, ClockError> {
         let next = self
             .ticks
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
                 value.checked_add(1)
             })
             .map_err(|_| ClockError::Overflow)?
