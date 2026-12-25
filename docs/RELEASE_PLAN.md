@@ -2675,6 +2675,11 @@ Verification:
   feature-rich profile such as TCG `-cpu max`. Record the flags actually
   active and check the exception log for successful root readback before
   the intended fault, with no failure markers. This is not a new CI job.
+- During development, revisit the v0.37.0.2 post-paging idle probe. Check
+  the interrupt route and use an external timeout to distinguish a pending
+  PIT interrupt from delivery and return through the handler. Compare
+  the default QEMU and legacy PIC profiles. Keep this separate from
+  verifying that terminal halt masks local interrupts.
 
 Exit criteria:
 

@@ -6,7 +6,10 @@ use aesynx_mm::{AddressSpace, GenericPageFlags};
 
 pub trait ArchCpu {
     fn arch_name() -> &'static str;
+    /// Idle until woken, preserving the caller's interrupt mask.
     fn wait_for_interrupt();
+    /// Mask local interrupt delivery and stay stopped even after a wake.
+    /// This does not fence other CPUs or prevent non-maskable events.
     fn halt_forever() -> !;
     fn enable_interrupts() -> Result<(), ArchError>;
     fn disable_interrupts() -> Result<(), ArchError>;

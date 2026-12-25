@@ -90,12 +90,12 @@ Limitations: not synchronized for SMP, not a general serial driver, and not suit
 ```text
 Location: crates/aesynx-arch-x86_64/src/lib.rs
 Status: active in v0.5
-Purpose: terminal x86_64 CPU halt path
-Preconditions: called only for halt_forever states where the current core must stop executing normal work
-Unsafe operation: core::arch::asm! hlt instruction
-Safety argument: the instruction does not dereference Rust pointers, alias Rust memory, modify the stack, or access I/O ports; it is the architecture-defined idle instruction for a terminal halt loop
-Tests/evidence: workspace tests and cargo xtask qemu compile and exercise the x86_64 architecture crate; code review confirms the unsafe block is confined to halt_forever
-Limitations: interrupt-state control is still unsupported; early boot currently relies on the boot environment's interrupt state
+Purpose: distinguish returning idle from terminal CPU halt (v0.37.0.2)
+Preconditions: ring 0; idle callers arrange a wake source and interrupt state; terminal callers must not resume normal work
+Unsafe operation: core::arch::asm! HLT for idle, CLI followed by HLT in the terminal loop
+Safety argument: idle preserves IF; halt_forever clears IF before each halt, including after a wake. Neither path accesses Rust memory, the stack or I/O ports.
+Tests/evidence: optional perl scripts/check-cpu-halt.pl checks both paths and the exception fallback; v0.37.0.2 notes record a QEMU terminal-state probe
+Limitations: CLI blocks local maskable interrupts only; it neither excludes NMIs nor stops other CPUs
 ```
 
 ```text
@@ -126,7 +126,7 @@ Status: active in v0.9
 Purpose: install early x86_64 IDT entries and minimal breakpoint, page-fault, and double-fault handlers with page-fault register/error decoding
 Preconditions: called during early single-core kernel execution after GDT/TSS setup and before Aesynx enables external interrupts
 Unsafe operation: defines global assembly exception stubs, executes lidt, writes a private static IDT, reads a raw exception-frame pointer passed by the stubs, executes int3 for the returning breakpoint smoke, and deliberately executes an assembly load from address zero in the opt-in exception-smoke feature
-Safety argument: IDT statics are private to the architecture module and protected by an atomic uninitialized/in-progress/ready state machine before CPU-visible installation; re-entrant initialization while a table is in progress fails closed instead of reporting ready; every vector is first assigned a fixed assembly catch-all stub that normalizes CPU error-code and non-error-code frames before dispatching to a deterministic halt path, and specialized breakpoint, page-fault, and double-fault handlers override their entries afterward; handler symbols are fixed assembly stubs in kernel text; the breakpoint stub saves general-purpose registers before using rdi for the dispatch argument, aligns the stack before calling Rust code, restores the exact saved-register stack before popping, removes the synthetic vector/error frame, and returns with iretq; page-fault, double-fault, and catch-all stubs align the stack, print bounded diagnostics, and halt instead of returning to faulting instructions; invalid raw exception-frame pointers are terminal and never return toward iretq; live non-exception gate installation is crate-private, boot/smoke-scoped, captures the previous IF state while masking IF with `pushfq; cli; pop`, rejects and restores callers that had already enabled maskable interrupts through a release/debug-identical Result path, and documents that NMIs require a future platform-specific exclusion strategy before this can become a general runtime IDT mutation API; bare-metal kernel rustflags disable SSE/AVX code generation until explicit FPU/SIMD context management exists; the raw exception-frame read copies only value fields used for bounded diagnostics and rejects null/misaligned pointers; page-fault diagnostics read CR2, CR3, and RFLAGS using non-memory architectural register moves, print only CR2 presence and page offset, and keep CR3 and RIP redacted to low bits; the address-zero assembly load is reachable only through the explicit exception-smoke path after the kernel root and paging controls have been checked; the named assembly probe takes an integer in RDI, does not construct an invalid Rust pointer, and only its saved RIP, CR2 zero and error zero can produce the page-fault success marker
+Safety argument: IDT statics are private to the architecture module and protected by an atomic uninitialized/in-progress/ready state machine before CPU-visible installation; re-entrant initialization while a table is in progress fails closed instead of reporting ready; every vector is first assigned a fixed assembly catch-all stub that normalizes CPU error-code and non-error-code frames before dispatching to a deterministic halt path, and specialized breakpoint, page-fault, and double-fault handlers override their entries afterward; handler symbols are fixed assembly stubs in kernel text; the breakpoint stub saves general-purpose registers before using rdi for the dispatch argument, aligns the stack before calling Rust code, restores the exact saved-register stack before popping, removes the synthetic vector/error frame, and returns with iretq; page-fault, double-fault, and catch-all stubs align the stack, print bounded diagnostics, and use a local CLI/HLT loop if terminal dispatch returns; invalid raw exception-frame pointers are terminal and never return toward iretq; live non-exception gate installation is crate-private, boot/smoke-scoped, captures the previous IF state while masking IF with `pushfq; cli; pop`, rejects and restores callers that had already enabled maskable interrupts through a release/debug-identical Result path, and documents that NMIs require a future platform-specific exclusion strategy before this can become a general runtime IDT mutation API; bare-metal kernel rustflags disable SSE/AVX code generation until explicit FPU/SIMD context management exists; the raw exception-frame read copies only value fields used for bounded diagnostics and rejects null/misaligned pointers; page-fault diagnostics read CR2, CR3, and RFLAGS using non-memory architectural register moves, print only CR2 presence and page offset, and keep CR3 and RIP redacted to low bits; the address-zero assembly load is reachable only through the explicit exception-smoke path after the kernel root and paging controls have been checked; the named assembly probe takes an integer in RDI, does not construct an invalid Rust pointer, and only its saved RIP, CR2 zero and error zero can produce the page-fault success marker
 Tests/evidence: IDT unit tests verify gate encoding, descriptor sizes, vector and init-state constants, invalid frame-pointer rejection, interrupt-frame copying, and page-fault error decoding; cargo clippy --target x86_64-unknown-none -p aesynx-kernel --features exception-smoke -- -D warnings passes; cargo xtask qemu observes [TEST] exception=ok; cargo xtask qemu --exception-smoke observes [TEST] pagefault=ok and the CR2/CR3/RFLAGS/decode markers
 Limitations: early single-core setup only; no page-table walk, page-fault recovery, external interrupt stubs, syscall/sysret, userspace transitions, SMP-safe live IDT mutation, per-core IDT state, or recoverable unhandled-vector policy yet; the current `smp` compile-time tripwire is a release blocker, not a runtime synchronization primitive, and live IDT mutation must move to per-core tables, a shadow-IDT `lidt` swap, or a documented NMI-source quiescing strategy before secondary cores or NMI-capable runtime mutation are admitted
 ```
@@ -189,12 +189,12 @@ Limitations: QEMU PIT smoke only; no APIC timer, TSC-deadline timer, calibrated 
 ```text
 Location: crates/aesynx-arch-aarch64/src/lib.rs
 Status: admitted for future AArch64 target builds in v0.5
-Purpose: terminal AArch64 CPU halt path
-Preconditions: called only for halt_forever states where the current core must stop executing normal work
-Unsafe operation: core::arch::asm! wfi instruction when compiled for target_arch = "aarch64"
-Safety argument: the instruction does not dereference Rust pointers, alias Rust memory, modify the stack, or access device registers; it is the architecture-defined wait-for-interrupt instruction for an idle halt loop
-Tests/evidence: workspace tests compile the non-AArch64 fallback; target AArch64 execution remains a future milestone
-Limitations: no AArch64 QEMU boot target exists yet; host builds use spin_loop as a compile-time fallback
+Purpose: distinguish returning idle from terminal CPU halt (v0.37.0.2)
+Preconditions: kernel privilege with DAIF access; idle callers arrange interrupt state; terminal callers must not resume normal work
+Unsafe operation: core::arch::asm! WFI for idle, MSR DAIFSet, #3 followed by WFI in the terminal loop
+Safety argument: idle preserves DAIF; halt_forever sets the local IRQ and FIQ masks on each iteration because WFI may return. Neither path accesses Rust memory, the stack or device registers.
+Tests/evidence: optional perl scripts/check-cpu-halt.pl checks optimized AArch64 code generation; host tests compile the spin_loop fallback
+Limitations: no AArch64 boot test yet; masking IRQ and FIQ does not exclude every exception or stop other CPUs
 ```
 
 ```text

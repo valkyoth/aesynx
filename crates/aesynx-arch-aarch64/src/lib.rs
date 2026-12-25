@@ -32,11 +32,10 @@ impl ArchCpu for Aarch64 {
         loop {
             #[cfg(target_arch = "aarch64")]
             {
-                // SAFETY: `wfi` is the AArch64 architectural idle instruction.
-                // This terminal halt path does not touch Rust memory, stack
-                // data, or device registers.
+                // SAFETY: At kernel privilege, set only the local IRQ and
+                // FIQ masks. WFI can return even with interrupts masked.
                 unsafe {
-                    core::arch::asm!("wfi", options(nomem, nostack, preserves_flags));
+                    core::arch::asm!("msr DAIFSet, #3", "wfi", options(nomem, nostack));
                 }
             }
 

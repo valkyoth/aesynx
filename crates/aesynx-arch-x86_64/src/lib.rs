@@ -44,11 +44,10 @@ impl ArchCpu for X86_64 {
     #[allow(unsafe_code)]
     fn halt_forever() -> ! {
         loop {
-            // SAFETY: `hlt` is the x86_64 architectural idle instruction. This
-            // path is used only for terminal halt states and does not access
-            // Rust memory, stack data, or I/O ports.
+            // SAFETY: In ring 0, mask local IRQs before each terminal halt.
+            // A non-maskable wake must not resume normal work.
             unsafe {
-                core::arch::asm!("hlt", options(nomem, nostack, preserves_flags));
+                core::arch::asm!("cli", "hlt", options(nomem, nostack));
             }
         }
     }

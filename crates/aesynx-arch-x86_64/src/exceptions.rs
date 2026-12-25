@@ -155,6 +155,7 @@ aesynx_exception_common_halt:
     and rsp, -16
     call aesynx_x86_64_exception_dispatch
 1:
+    cli
     hlt
     jmp 1b
     "#,
