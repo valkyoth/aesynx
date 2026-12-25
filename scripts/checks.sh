@@ -8,6 +8,7 @@ echo "checks: release readiness policy"
 scripts/validate-release-readiness-tests.sh
 
 echo "checks: release candidate consistency"
+scripts/validate-release-candidate-tests.sh
 scripts/validate-release-candidate-consistency.sh
 
 echo "checks: documentation links"

@@ -1,25 +1,30 @@
 #!/usr/bin/env sh
 set -eu
+. "$(dirname "$0")/release-tag.sh"
 
 candidate="$(
     awk '
         /^## Current Candidate$/ { in_current = 1; next }
         /^## / && in_current { exit }
-        in_current && match($0, /v[0-9]+\.[0-9]+\.[0-9]+/) {
-            print substr($0, RSTART, RLENGTH)
+        in_current && /^- \[/ {
+            tag = substr($2, 2)
+            if (index($0, "](" tag "-rc.md)") != 0) print tag
             exit
         }
     ' docs/releases/README.md
 )"
 
-if [ -z "$candidate" ]; then
-    echo "release candidate consistency: current candidate tag not found" >&2
+if ! valid_release_tag "$candidate"; then
+    echo "release candidate consistency: missing or invalid current candidate tag: $candidate" >&2
     exit 1
 fi
 
 previous_patch_candidate="$(
     printf '%s\n' "$candidate" |
-        awk -F'[v.]' '{ if ($4 > 0) printf "v%s.%s.%s", $2, $3, $4 - 1 }'
+        awk -F. '
+            NF == 4 && $4 == 1 { print $1 "." $2 "." $3; next }
+            $NF > 0 { OFS = "."; $NF--; print }
+        '
 )"
 
 release_notes="docs/releases/$candidate-rc.md"
@@ -40,7 +45,16 @@ require_contains() {
 require_not_contains() {
     file="$1"
     text="$2"
-    if [ -n "$text" ] && grep -Fq "$text" "$file"; then
+    # A base tag is also a prefix of its gate, e.g. v0.37.0 and v0.37.0.1.
+    if [ -z "$text" ]; then
+        return
+    fi
+    pattern="$(printf '%s' "$text" | sed 's/\./[.]/g')"
+    case "$candidate" in
+        "$text".*) boundary='([^0-9.]|[.]([^0-9]|$)|$)' ;;
+        *) boundary='([^0-9]|$)' ;;
+    esac
+    if grep -Eq "$pattern$boundary" "$file"; then
         echo "release candidate consistency: $file contains stale candidate text: $text" >&2
         exit 1
     fi
@@ -48,7 +62,10 @@ require_not_contains() {
 
 require_contains "$release_notes" "# Aesynx $candidate Release Candidate Notes"
 require_contains README.md "\`$candidate\` is the current"
-require_contains README.md "cargo xtask release-ready $candidate"
+if ! grep -Fxq "cargo xtask release-ready $candidate" README.md; then
+    echo "release candidate consistency: wrong release-ready command for $candidate" >&2
+    exit 1
+fi
 require_contains README.md "[$candidate Release Candidate Notes]($release_notes)"
 
 require_contains docs/build-skeleton.md "build/qemu/aesynx-$candidate.iso"

@@ -162,6 +162,27 @@ if "$root/scripts/validate-release-readiness.sh" "$tag" >/dev/null 2>&1; then
 fi
 git tag -d "$tag" >/dev/null
 
+# A numbered gate must have its own evidence, not the parent tag's files.
+if "$root/scripts/validate-release-readiness.sh" "$tag.1" >/dev/null 2>&1; then
+    echo "release readiness tests: gate accepted base tag evidence" >&2
+    exit 1
+fi
+tag="$tag.1"
+report="security/pentest/$tag.md"
+release_notes="docs/releases/$tag-rc.md"
+write_release_notes
+write_report "$head_commit" "PASS"
+"$root/scripts/validate-release-readiness.sh" "$tag" >/dev/null
+
+for invalid in v9.9 v9.9.9. v9.9.9.0 v9.9.9.01 v9.9.9.1.1 v9.9.9.x; do
+    status=0
+    "$root/scripts/validate-release-readiness.sh" "$invalid" >/dev/null 2>&1 || status=$?
+    if [ "$status" -ne 2 ]; then
+        echo "release readiness tests: expected invalid tag syntax: $invalid" >&2
+        exit 1
+    fi
+done
+
 cat >Cargo.toml <<'EOF'
 [workspace]
 members = ["crates/example"]

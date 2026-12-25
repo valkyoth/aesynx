@@ -1,15 +1,16 @@
 #!/usr/bin/env sh
 set -eu
+. "$(dirname "$0")/release-tag.sh"
 
-if [ "${1:-}" = "" ]; then
-    echo "release readiness: usage: scripts/validate-release-readiness.sh vX.Y.Z" >&2
+if [ "$#" -ne 1 ]; then
+    echo "release readiness: usage: scripts/validate-release-readiness.sh vX.Y.Z[.G]" >&2
     exit 2
 fi
 
 tag="$1"
 
-if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-    echo "release readiness: tag must look like vX.Y.Z: $tag" >&2
+if ! valid_release_tag "$tag"; then
+    echo "release readiness: tag must look like vX.Y.Z or vX.Y.Z.G: $tag" >&2
     exit 2
 fi
 

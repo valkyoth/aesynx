@@ -11,6 +11,7 @@ The plan uses semantic version-like tags:
 ```text
 v0.N.0      milestone release
 v0.N.P      patch/fix release for milestone N
+v0.N.P.G    numbered gate after v0.N.P, starting at G = 1 (e.g. v0.37.0.1)
 v1.0.0      QEMU research OS release
 ```
 
@@ -48,10 +49,11 @@ Every release should prefer:
 ## Pentest Before Tags
 
 Every version must pass a security review and pentest before it is tagged.
-This applies to tiny `v0.N.P` patch tags as well as milestone tags. A version is
+This applies to patch and numbered gate tags as well as milestones. A version is
 not tag-ready until:
 
 - `scripts/checks.sh` passes.
+- `scripts/check-protocols.sh` passes for the specification gate and later tags.
 - `cargo deny check` passes.
 - `cargo audit` passes.
 - `scripts/generate-sbom.sh` succeeds when release artifacts exist.
