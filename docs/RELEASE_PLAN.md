@@ -101,6 +101,39 @@ Use this loop for every version:
 Never commit root `PENTEST.md`; it is a local scratch handoff file and is
 ignored by git.
 
+## Execution Order
+
+The [implementation plan](IMPLEMENTATION_PLAN.md#12-ampmultikernel-ownership-on-smp-hardware)
+defines the architecture. This plan owns sequencing. Follow the numbered
+milestones in order from the [published release corrections](#closing-the-published-release-gaps).
+Read v0.37.1 as the start of the [authority family](#authority-family-contract).
+A model proves properties of that model; record the first live consumer
+separately. The following are engineering dependencies, not extra CI jobs,
+release checks or claims about the current kernel. Where a verification
+block describes cases without repeating a command, use the normal host
+test entry point (`cargo test --locked --workspace`) for Rust models and
+`cargo xtask qemu-suite` for the relevant live scenarios. Do not count
+an existing green suite as evidence for a case it does not yet exercise.
+
+| Milestones | What becomes possible | What still has to wait |
+| --- | --- | --- |
+| v0.37.0.2 through v0.37.0.13 | Boot-owned frames, firmware inventory, local protection and four verified arrivals | APs park; no concurrent queue claim |
+| v0.37.1 through v0.37.1.7 | Local authority, journal, grants, endpoints and derived lifetimes | No remote activation by delivering an integer |
+| v0.37.2 through v0.37.7 | Shared-object, wire, clock, agreement, routing and failure contracts | Model peers, not an in-kernel distributed service |
+| v0.37.7.1 through v0.37.8.1 | Private CPU state, independent dispatch, concurrent pinned links | No live delegation or page recycling |
+| v0.37.9 through v0.37.12 | Fences, real invalidation, incarnation checks and live ownership transfer | No implicit CPU restart or untrusted DMA |
+| v0.38.0 through v0.44.3 | Trusted QEMU devices, after interrupt, DMA and transport ownership | No direct third-party hardware control |
+| v0.44.4 through v0.46.6 | Protected return, single-task domains, preemption, migration and ABI | No general program launch yet |
+| v0.47.0 through v0.48.4 | Runtime, boot index, loader, spawn, teardown, init, monitors and reboot | No dependence on a running shell or persistent store |
+| v0.49.0 through v0.55.0 | Shell, commands, pipelines, task sharing and RAM objects | No dependency on disk or package installation |
+| v0.56.0 through v0.61.2 | Confined extensions, observability and asynchronous advisory services | No model or rich query in the privileged path |
+| v0.62.0 through v1.0.0 | Integrated QEMU evidence, stabilization and release | No production or physical-platform claim |
+
+v0.37.13 and v0.37.14 are parallel, feature-specific tracks off v0.37.12.
+The QEMU baseline can continue with fixed CPU membership and untagged TLBs.
+Leave a deferred feature disabled. Distinguish a service restart, a monitor
+replacement and a physical CPU restart in both implementation and tests.
+
 ## Phase 0: Project Foundation
 
 ### v0.1.0 - Repository Foundation
@@ -2074,7 +2107,8 @@ and verified that shared bootstrap descriptors block dispatch. It emitted
 not evidence. Firmware normalization (v0.35.4.1), real AP launch and arrival,
 per-core descriptors and guarded stacks, and timeout handling are still
 needed. See v0.37.0.6, v0.37.0.7 and v0.37.0.10 through v0.37.0.13.
-Live queues remain v0.37.8; restart and hotplug remain v0.37.11.
+Live queues remain v0.37.8, restart fencing v0.37.11 and optional live
+restart evidence v0.37.13.
 
 Goal:
 
@@ -2249,7 +2283,8 @@ Deliverables:
   parent-set publication requires a separate `ParentSetManifest` model before
   any implementation accepts multi-parent children.
 - TLA+ or Quint model for AP startup, late arrival, permanent quarantine, and
-  restart/hotplug fencing before v0.37.11 can relax the no-restart rule.
+  restart/hotplug fencing before v0.37.11. Enabling restart still needs
+  the separate live evidence described in v0.37.13.
 - Model interfaces name the Rust state machines and event fields they refine
   later in v0.37.12.
 - Explicit split between this early specification gate and the later v0.37.12
@@ -2352,8 +2387,12 @@ Deliverables:
   insufficient. Keep the advisor out of task ownership and queue mutation.
 - Distinguish an audited registry epoch change from a table-local revoke and
   a notification. Validate live authority and preflight the epoch before
-  committing a redacted audit record and the matching state change. Rejection
-  or a full sink cannot advance the epoch or produce a success record.
+  committing the state change. Invalid or exhausted requests cannot advance
+  the epoch or produce a success record. For a valid revoke, reserve a local
+  allocation-free emergency record as in v0.37.4. A full normal sink cannot
+  preserve authority. If detail is lost, latch `audit_lost` and distinguish
+  the completed revoke from successful event delivery. Never retry the
+  mutation just to retry logging.
 - Check routing with a validated live destination before any queue selection.
   Track a rejected notification separately from the authoritative local
   decision; no claim that message delivery is the grant commit point.
@@ -2363,15 +2402,17 @@ Verification:
 - Run `cargo test -p aesynx-kernel -p aesynx-sched -p aesynx-object -p aesynx-ipc`
   and `cargo xtask qemu`. Compare complete decision traces, reasons and task
   ownership, not two copies of the policy's output.
-- Verify exactly one accepted epoch change and matching event, stale, denied,
-  exhausted and audit-full outcomes, resolution in both tables and notification
-  backpressure. Keep task and capability values out of the public trace.
+- Verify one epoch change and matching event, stale, denied and exhausted
+  requests, resolution in both tables and notification backpressure. Fill
+  the normal and emergency sinks in turn. Verify denial still holds, loss
+  stays visible and a retry cannot increment twice. Redact public traces.
 
 Exit criteria:
 
-- The fallback preserves observed dispatch order. Every successful local
-  registry revocation is attributable. Transactional grants and trusted
-  caller identities remain v0.37.1 work. Hand off for the normal pentest.
+- The fallback preserves observed dispatch order. Local revocation and
+  evidence delivery have separate, observable outcomes. Transactional grants
+  and trusted caller identities remain in the v0.37.1 family.
+  Hand off for the normal pentest.
 
 ### v0.37.0.4 - Bootstrap Frame Ownership
 
@@ -2386,6 +2427,10 @@ Deliverables:
   kernel image, boot data, live translation structures, stacks, reserved
   regions, devices and retained firmware input. Never infer ownership from
   physical availability or an accessible direct mapping alone.
+- Reserve low launch code and parameter space for v0.37.0.12 before general
+  allocation. Track boot modules, firmware tables and handoff scratch by
+  lifetime. Explicitly exclude or copy them before retiring inherited maps;
+  do not rely on being able to read a firmware pointer later.
 - Reserve a complete table set before writing it. Keep non-duplicable
   reservations, explicit per-frame physical identity, a bounded writable
   bootstrap view and a zero-before-publication obligation. Roll back unused
@@ -2399,8 +2444,9 @@ Verification:
 - Run `cargo test -p aesynx-mm -p aesynx-boot -p aesynx-kernel` and
   `cargo xtask qemu`. Exercise sparse maps, partial frames, overlapping
   reservations, capacity exhaustion, noncontiguous pools, zeroing and
-  rollback at each reservation boundary. Compare remaining ownership with
-  the original map. The active root remains unchanged in this step.
+  rollback at each reservation boundary. Test unavailable low memory and
+  retained boot pages inside an otherwise usable extent. Compare remaining
+  ownership with the original map. The active root remains unchanged here.
 
 Exit criteria:
 
@@ -2424,6 +2470,11 @@ Deliverables:
   the exact interval on Limine's inherited stack. Ensure every Aesynx-owned
   boot/activation stack and double-fault stack has its own unmapped lower
   guard under the new root, including through alternate aliases.
+- Identify the minimum mappings for later secondary entry. A temporary
+  identity view belongs to the launch path only, never the ordinary null
+  page. Separate sealed code from NX parameters and account for every alias.
+  A parked or late processor may still need a mapping: pin it until proven
+  retirement. Do not retain a blanket writable physical map.
 - Verify NXE/WP, CR3, stack range, section permissions and guard absence after
   switching. Seal or remove temporary writable views; retain ownership until
   a later explicit retirement. Do not retain an unvalidated static fallback.
@@ -2525,6 +2576,12 @@ Deliverables:
 - Specify which independent inputs and health evidence are required for an
   approved seed. Do not count two instruction names as independent sources.
   A VM or CPU feature bit alone is not evidence of unpredictability.
+- Define a QEMU source profile that works before the v0.42.0 RNG driver:
+  identify the trusted host and an admitted source, such as a fresh private
+  per-launch seed handoff. Consume once, scrub all copies and reject absent,
+  repeated-session or insufficient evidence. No seed in images, arguments,
+  logs or fixtures. State the host trust assumption; this profile says
+  nothing about real hardware or an untrusted hypervisor.
 - Keep samples private to seeding, clear temporary buffers, expose only
   source status, and keep the deterministic counter path clearly labeled.
   Do not enable tokens before v0.37.0.9.
@@ -2570,6 +2627,9 @@ Verification:
 - Show a supported, legitimately seeded path as well as an unavailable path.
   Keep the original v0.18.2 success marker conditional on the former; a
   negative-only run does not demonstrate functioning token generation.
+  Exercise the v0.37.0.8 profile without Virtio, including refusal after
+  clone or resume until fresh input is available. Startup identities and
+  non-reuse counters must still work when tokens are unavailable.
 
 Exit criteria:
 
@@ -2629,7 +2689,11 @@ Deliverables:
 - Replace the bootstrap heap's shared mutable static backing with an explicit
   single-owner boundary. Keep AP startup allocation-free and unable to enter
   the BSP allocator, scheduler, telemetry writer or registry. Shared service
-  allocation and remote frees remain v0.37.7.2 work.
+  allocation and remote frees follow the v0.37.7.2 ownership model.
+- Inventory mutable globals, interrupt handlers, panic output and reachable
+  runtime helpers on the AP path. Assign each a sole writer or an explicit
+  publication protocol. Keep local CPU setup independent of a monitor,
+  discovery service, global log writer or shared allocator.
 - Prepare an attempt-bound launch record using the actual firmware inventory,
   owner, target, hardware ID, root, entry point and private resources. Record
   the publication/consumption order, cleanup responsibilities and restrictions
@@ -2666,7 +2730,9 @@ Deliverables:
   descriptors. Restrict AP code to local setup and a bounded one-shot arrival
   channel, then park. The AP must write its own evidence. Only the coordinator
   updates topology. Do not expose ordinary IPC or shared allocation.
-- Bound both delivery and arrival waits independently of the AP. A timeout
+- Bound both delivery and arrival waits independently of the AP. Use a
+  finite bootstrap poll budget even if the timer never advances. This is
+  a startup failure bound, not the lease clock of v0.37.3.1. A timeout
   permanently quarantines the attempt. Retain all possibly visible resources
   until a proven fence or reboot. Never retry by reusing the failed identity.
   Seal or clear consumed parameter pages only when safe to do so.
@@ -2706,6 +2772,9 @@ Deliverables:
   `[TEST] multicore-boot=ok` after four distinct, current arrivals and local
   protection checks. Keep modeled topology and sequential IPC evidence
   separate. The startup record is not an authoritative fabric identity.
+- Leave the APs parked with CPU-local state retained. Release to normal
+  execution requires a second, incarnation-bound handoff in v0.37.7.4.
+  A startup watchdog can stop admission, never certify a peer has stopped.
 
 Verification:
 
@@ -2721,7 +2790,7 @@ Exit criteria:
   failure outcome. Hand off for the normal pentest. Proceed to v0.37.1
   after the usual release process; v0.37.7.1 still owns fabric identities,
   v0.37.8 concurrent queues, v0.37.9 strong revocation, v0.37.10 shared
-  mappings and v0.37.11 restart/hotplug.
+  mappings and v0.37.11 restart/hotplug fencing.
 
 ### v0.37.1 - Authority Identity And Endpoint Hardening
 
@@ -2731,6 +2800,209 @@ authority, endpoint and transaction contracts below.
 
 Goal:
 
+Define who may act on a local object. This first tag covers units 1-3 of
+the [authority contract](#authority-family-contract), not remote execution.
+
+Deliverables:
+
+- Mint registry, table and principal incarnations, enforce typed attenuation
+  and require a live, owner-checked proof at the local operation boundary.
+  Restrict root creation to bootstrap. Never export an unchecked shorthand.
+- Keep the existing Grant and Edge model checks here. Implement the remaining
+  contract in the numbered tags below. Test each rule at its first consumer
+  and rerun the family scenarios with the integrated path in v0.37.1.7.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `scripts/check-protocols.sh`.
+  Exercise identical names in different domains, stale handles, slot reuse,
+  rejected rights and the distinction between lookup and authorization.
+
+Exit criteria:
+
+- The kernel can attribute a local operation without trusting caller-selected
+  identifiers. Hand off for the normal pentest.
+
+### v0.37.1.1 - Decision Journal And Quota Credits
+
+Goal:
+
+Bound in-flight decisions and their resource cost before transferring rights.
+
+Deliverables:
+
+- Implement the journal and quota foundations of units 4 and 7: unique
+  transaction keys, reserved decision space, idempotent retry, exact credit
+  ownership, terminal outcomes and safe retirement.
+- Define what survives a coordinator replacement within this boot. Never infer
+  an abort from missing state, or depend on a disk or a later fabric service.
+
+Verification:
+
+- Run `cargo test --locked --workspace`. Replay every reservation boundary,
+  exhaust credits, replace a coordinator and retry commit and refund twice.
+  Compare owner totals and outstanding obligations with a reference ledger.
+
+Exit criteria:
+
+- Capacity is conserved and retries cannot change a recorded decision.
+  Hand off for the normal pentest.
+
+### v0.37.1.2 - Transactional Copy And Move Grants
+
+Goal:
+
+Make transfer a decision followed by checked activation, not a notification.
+
+Deliverables:
+
+- Complete units 4-5. Bind proposal, escrow, certificate and receipt to both
+  incarnations. Revalidate at commit and at activation. Keep the receiver's
+  slot pending and a moving sender's authority unavailable during uncertainty.
+- Map the Grant transitions to the local Rust state machine. Use controlled
+  message delivery here; no claim about live peer failure or transport.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `scripts/check-protocols.sh`.
+  Compare copy and move through abort, replay, delayed activation, sender
+  revoke, credit pressure and replacement of either endpoint.
+
+Exit criteria:
+
+- No phantom receiver or restored committed move is possible in the model.
+  Hand off for the normal pentest.
+
+### v0.37.1.3 - Endpoint Call And Reply Ownership
+
+Goal:
+
+Complete unit 6 with bounded, caller-specific return paths.
+
+Deliverables:
+
+- Bind call, delegated arguments, reply and cancellation to one invocation.
+  Charge pending resources to an explicit owner. Serialize reply, expiry,
+  cancellation and server death; do not make a reply a transferable root.
+- Express deadlines as injected model events until v0.37.3.1 supplies time.
+
+Verification:
+
+- Run `cargo test --locked --workspace`. Race duplicate replies against
+  cancellation, server replacement and nested calls. Verify one terminal
+  result, no leaked credits and isolation between concurrent callers.
+
+Exit criteria:
+
+- Every outstanding call has a bounded owner and cleanup path.
+  Hand off for the normal pentest.
+
+### v0.37.1.4 - Derived Relations And Lineage
+
+Goal:
+
+Specify which parent-child relationships may exist before publishing any.
+
+Deliverables:
+
+- Implement unit 8 and the traversal portion of unit 11. Define edge kinds,
+  immutable policy identity, rank, bounded adjacency and prospective cycle
+  checks. Evaluate candidates against an explicit graph revision.
+- Keep this API read-only for consumers; fixtures are not committed children.
+
+Verification:
+
+- Run `cargo test --locked --workspace`. Compare prospective traversal with
+  a reference graph, including incompatible kinds, depth bounds, concurrent
+  opposite edges, stale revisions and exhausted adjacency slots.
+
+Exit criteria:
+
+- A proposed edge has a deterministic, bounded validation result.
+  Hand off for the normal pentest.
+
+### v0.37.1.5 - Derived Object Reservation Manifests
+
+Goal:
+
+Make preparation in unit 9 independently testable before commit.
+
+Deliverables:
+
+- Implement the contract's canonical manifest, typed reservations, resource
+  sizing, participant identities and complete rollback of unpublished work.
+  Bind approvals to the exact encoded plan, not an equivalent-looking list.
+- Reserve recovery capacity before preparation. No provisional resource is
+  reachable through lookup, enumeration, grants or endpoint use.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `scripts/check-protocols.sh`.
+  Replay the positive and negative manifest vectors below and stop after
+  each reservation. Check credits, journal and visible graph independently.
+
+Exit criteria:
+
+- Preparation is bounded, reversible and grants no live authority.
+  Hand off for the normal pentest.
+
+### v0.37.1.6 - Derived Object Publication And Recovery
+
+Goal:
+
+Complete unit 9 with one recoverable publication decision.
+
+Deliverables:
+
+- Couple validation, commit and visibility of the child, its edge and all
+  reserved indexes to the same decision. Reconcile replay with concurrent
+  parent revocation and register every outstanding retirement obligation.
+- Implement the EdgeCreate and EdgeRecovery transition correspondence.
+  Keep promotion disabled until the next milestone.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `scripts/check-protocols.sh`.
+  Interrupt each publication step and recover twice. Compare graph, handles,
+  visibility, journal and outstanding reservations with the model.
+
+Exit criteria:
+
+- Retries converge without exposing a partial child.
+  Hand off for the normal pentest.
+
+### v0.37.1.7 - Promotion And Derived Revocation
+
+Goal:
+
+Finish units 10-11, including the obligations left behind by a detached edge.
+
+Deliverables:
+
+- Bind old-owner retirement evidence to the exact incarnation and decision.
+  Keep the promoted root inactive while evidence is missing. Include the
+  detached owner in the revoke participant set even after graph removal.
+- Exercise the complete family contract below. Unit 12 still belongs to
+  v0.37.9; a successful model transition cannot authorize physical reuse.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `scripts/check-protocols.sh`.
+  Compare EdgeLifecycle with Rust under reordered detach, owner loss,
+  repeated recovery and concurrent revocation. Repeat the grant, endpoint,
+  quota and graph scenarios against the combined implementation.
+
+Exit criteria:
+
+- All family scenarios agree on ownership and visibility.
+  Hand off for the normal pentest.
+
+### Authority Family Contract
+
+The following detailed requirements and verification cases apply across
+v0.37.1 through v0.37.1.7. The numbered units below identify the scope of
+each release above. This is a shared specification, not another tag.
+
 Close the remaining model-level authority gaps before Aesynx builds richer
 shared-memory, endpoint, and replicated-fabric behavior on top of capability
 IPC.
@@ -2739,13 +3011,13 @@ Rationale:
 
 The v0.37.0 grant/revoke-over-IPC path proves useful integration, but future
 hostile-boundary work needs stronger identities than caller-selected object
-IDs and caller-supplied core IDs. This milestone makes authority identity,
+IDs and caller-supplied core IDs. This family makes authority identity,
 principal identity, endpoint rights, and live checks explicit before they
 become user or multicore enforcement APIs.
 
 Implementation slicing:
 
-This milestone is security-critical and must not land as one giant change.
+This family is security-critical and must not land as one giant change.
 Implementation must be split into reviewable units with their own tests:
 
 1. Registry-minted authority handles, table/domain incarnations, table
@@ -3635,7 +3907,7 @@ Verification:
   pending slots expired or reclaimable.
 - Host tests prove a sender revoke between grant proposal and grant commit
   aborts the grant without receiver authority becoming usable.
-- v0.37.1 owns the commit-to-activation race for both copy and move grants.
+- v0.37.1.2 owns the commit-to-activation race for both copy and move grants.
   Extend the grant model and Rust tests to delay certificate delivery, freeze
   the receiver before activation, and replay the decision after restart.
   A committed grant invalidated before activation stays committed but unusable:
@@ -4120,6 +4392,9 @@ assuming one global clock or letting timeouts manufacture authority.
 Deliverables:
 
 - Per-core monotonic clock-source selection and capability classification.
+  Use the BSP and model peers while APs are parked. Repeat calibration,
+  local deadline and watchdog tests on released CPUs in v0.37.7.4 before
+  queue progress depends on them.
 - x86_64 invariant/nonstop TSC detection with fallback policy.
 - Frequency calibration with checked conversion into kernel time units.
 - Core-to-core offset and skew measurement where cross-core comparison is
@@ -4201,8 +4476,9 @@ Deliverables:
 
 Verification:
 
-- Host model tests prove a revoke proposal cannot commit if a required
-  participant rejects or times out.
+- Host model tests prove a missing required participant prevents reporting
+  a successful distributed revoke. Preserve installed denial fences and
+  reconcile uncertain decisions; do not restore access on timeout.
 - Host model tests prove coordinator death leaves participants in a recoverable
   pending, abortable, or quarantined state rather than unbounded limbo.
 - Host model tests prove duplicate commit and abort messages are idempotent.
@@ -4219,6 +4495,41 @@ Exit criteria:
 
 - Cross-core revocation and system policy updates have a machine-local
   agreement protocol.
+
+### v0.37.4.1 - Replica Catch-Up And Owner Fencing
+
+Goal:
+
+Keep one authoritative writer for each mutable record while a reader joins,
+falls behind or recovers. Do not replicate the entire registry to every CPU.
+
+Deliverables:
+
+- Classify state as local-only, immutable publication, advisory cache or
+  authority with tracked holders. Record the home owner, incarnation and
+  revision. Route mutations to the owner; a cache hit is not a live check.
+- Model a snapshot at a known revision plus ordered, bounded changes after
+  that point. On a gap or history eviction, discard the projection and
+  resynchronize. Bound retention without discarding unresolved obligations.
+- Serialize ownership change with publication. Freeze old admission, fence
+  the former writer and reconcile pending decisions before installing a
+  successor. A new monitor is not automatically a new authority owner.
+  No election by timeout. If fencing fails, deny affected operations.
+- Keep replicas that can authorize local work in the revoke participant
+  set until proven retired. Advisory readers cannot issue such work.
+
+Verification:
+
+- Run `cargo test --locked --workspace`. Compare the model with a single
+  authoritative history across concurrent snapshot and revoke, dropped
+  deltas, duplicate replay, restart during transfer and an old writer
+  returning. Check that unrelated local state can still advance. Repeat
+  against real endpoints in v0.48.1.
+
+Exit criteria:
+
+- A replica can recover without creating a second writer.
+  Hand off for the normal pentest.
 
 ### v0.37.5 - Topology-Aware Fabric Routing
 
@@ -4258,7 +4569,11 @@ an automatic whole-kernel halt.
 
 Deliverables:
 
-- Fabric heartbeat and watchdog records.
+- Fabric heartbeat and watchdog records. Distinguish an unavailable
+  monitor, a delayed endpoint and a CPU that has stopped making progress.
+  Specify who can quarantine an already online core, close admission and
+  remove it from role counts without freeing its resources. Test the live
+  transition at v0.37.7.4 before normal links exist.
 - Fault-domain model for driver/service cores and future accelerator peers.
 - Quarantine state.
 - Capability revoke-on-fault flow.
@@ -4295,8 +4610,10 @@ Deliverables:
 - Monitor/service-domain contract for global capability agreement, routing
   policy, topology/world queries, telemetry aggregation, package decisions, AI
   advice, driver policy, and restart orchestration.
-- Migration inventory for current in-kernel scaffolds that must move or split
-  once native userspace exists.
+- Migration inventory for current in-kernel scaffolds. For each, name the
+  retained local mechanism, userspace owner and removal test. Until v0.48.1
+  use host models or bounded test coordinators, never require a permanent
+  privileged agreement service to boot. Verify the handoff in v0.48.3.
 - Explicit rule that AI/model execution and rich world queries never run in
   ring 0.
 - Explicit rule that raw physical frame allocation stays owner-local/per-core
@@ -4325,8 +4642,8 @@ Verification:
 - Static checks enforce the privileged dependency allowlist and require a
   reviewed exception for new ring-0 heap use, unsafe islands, or protocol
   decoder growth.
-- Monitor failure tests prove the local kernel continues enforcing existing
-  authority without accepting new global policy.
+- Model monitor failure and verify independent local checks with no new
+  global policy. Repeat with live userspace monitors in v0.48.1.
 
 Exit criteria:
 
@@ -4342,8 +4659,12 @@ consume before the richer restart/hotplug model arrives.
 
 Deliverables:
 
-- Machine boot nonce or machine-session nonce available to fabric identity.
-- Immutable core incarnation minted only after successful AP startup.
+- Bind the BSP as well as arriving APs to a common boot session. Require
+  admitted v0.37.0.9 output for unpredictable nonces. Without it, restrict
+  operation to the local diagnostic profile; never substitute a public
+  counter or resume an old fabric session.
+- Mint an immutable incarnation for the verified BSP and, separately,
+  for each AP only after its successful startup.
 - Startup-attempt generation distinct from reusable logical core ID.
 - Late-arrival rejection before the AP can publish, consume, or acknowledge
   live fabric messages.
@@ -4351,8 +4672,8 @@ Deliverables:
   core, core incarnation, endpoint incarnation, and link generation.
 - Permanent quarantine until reboot for failed/timed-out APs; no identity reuse
   and no restart/hotplug in this milestone.
-- Explicit statement that v0.37.11 owns restart/hotplug recovery, but v0.37.8
-  may not consume core-incarnation fields until these minimum semantics exist.
+- v0.37.11 owns restart/hotplug fencing. v0.37.8 may not consume
+  core-incarnation fields until these minimum semantics exist.
 
 Verification:
 
@@ -4361,12 +4682,13 @@ Verification:
 - Host tests prove endpoint/link identity validation rejects mismatched boot
   nonce, topology epoch, core incarnation, endpoint incarnation, and link
   generation before payload parsing.
-- QEMU model smoke proves a quarantined AP identity is not reused.
+- QEMU smoke proves a quarantined AP identity is not reused. A later
+  release message to a parked CPU must match its original startup attempt.
 
 Exit criteria:
 
 - Live atomic IPC has authoritative core-incarnation fields to consume, while
-  restart and hotplug remain explicitly disabled until v0.37.11.
+  restart and hotplug remain disabled pending v0.37.11 and v0.37.13 evidence.
 
 ### v0.37.7.2 - Per-Core Memory Ownership Contract
 
@@ -4377,7 +4699,10 @@ kernel memory from multiple cores.
 
 Deliverables:
 
-- Per-core heap arena or slab-cache ownership model.
+- Instantiate one private arena or slab cache per core. Verify local balance,
+  IRQ exclusion and recovery reserves without calling a shared allocator.
+  Exercise remote operations with a model transport here; physical handoff
+  over live links waits for v0.37.11.1.
 - Owner-stamped physical-frame allocation records.
 - Remote-free queues for memory freed on a non-owner core.
 - Explicit frame-ownership transfer protocol with prepare/accept/commit/abort.
@@ -4420,6 +4745,74 @@ Exit criteria:
 - Shared-nothing memory ownership has a concrete allocator boundary before
   live AP queues and services rely on per-core state.
 
+### v0.37.7.3 - Per-Core Address Spaces And Shared Windows
+
+Goal:
+
+Give each CPU driver an enforceable layout before two writers run on a link.
+
+Deliverables:
+
+- Build one owned root per CPU. Share immutable code and constants. Give
+  each CPU private writable state, exception stacks, allocator metadata and
+  page-table editing rights. Keep foreign private state and writable aliases
+  out of ordinary execution, including inherited direct maps.
+- List every shared control window, writer, readers, permissions, cache type,
+  publication rule and retirement owner. Pre-map fixed, pinned page pairs for
+  the first links: each side writes only its own pages. Do not rely on two
+  views through the same root to enforce different permissions.
+- Switch parked APs through their one-shot local handoff and retire bootstrap
+  views only on positive completion. Keep uncertain resources pinned. These
+  roots constrain accidental access; privileged CPU drivers still share trust.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`.
+  Inspect actual roots from each participating CPU in two- and four-vCPU
+  boots. Compare all aliases against the ownership inventory. Exercise a
+  controlled peer write fault, guard access and interrupted handoff.
+
+Exit criteria:
+
+- Live roots agree with the ownership table before any queue is opened.
+  Hand off for the normal pentest.
+
+### v0.37.7.4 - Independent Local Execution And Idle
+
+Goal:
+
+Turn verified AP arrivals into independently progressing local dispatchers.
+
+Deliverables:
+
+- Release a parked processor exactly once against its current incarnation
+  and installed root. Arm a local timer and dispatch bounded local work with
+  preemption and IRQ rules. Exercise the local executor, not a spin counter.
+- Provide a race-free check, arm, recheck and idle/wake sequence, including
+  a timer fallback. Separate interrupt receipt, hardware EOI, pending work
+  and protocol completion. Reserve local progress for control work.
+- Use only fixed bootstrap mailboxes. No normal grants, remote allocator
+  calls, shared run queue or cross-core locks to make a local task runnable.
+- Wire a separately progressing observer to the checked online-to-quarantine
+  transition. Record the observed incarnation and withdraw new assignments.
+  A delayed heartbeat must not re-admit a quarantined CPU, transfer authority
+  or release outstanding pins. Do not equate loss of a service with CPU loss.
+
+Verification:
+
+- Run `cargo xtask qemu-suite`. On four vCPUs park the BSP dispatcher after
+  release. Show each AP sleeps, wakes, runs and completes private work
+  without BSP scheduling. Cover wake at each idle boundary, missing wake,
+  repeated release and timer expiry. Repeat the v0.37.3.1 live clock
+  checks on each released CPU. Stall one dispatcher, then deliver a late
+  heartbeat. Verify the surviving CPUs progress and the withdrawn role is
+  absent from admission. Compare to the single-core fallback.
+
+Exit criteria:
+
+- Local work progresses independently of the bootstrap dispatcher.
+  Hand off for the normal pentest.
+
 ### v0.37.8 - Cache-Aware Atomic Fabric Queues
 
 Goal:
@@ -4437,6 +4830,9 @@ architectures as well as x86_64.
 
 Deliverables:
 
+- Start with permanently pinned v0.37.7.3 pages and non-delegating test
+  traffic. Apply the no-wait and control-reserve rules of v0.37.8.1 from
+  first use. Never recycle a timed-out endpoint or a shared page here.
 - Loom or equivalent SPSC publication model before live AP-backed queue use.
 - Hardware SPSC queue design that removes shared mutable `len` from producer
   and consumer hot paths.
@@ -4495,8 +4891,9 @@ Deliverables:
   - liveness: under stated scheduler and hardware fairness assumptions, a
     published message is eventually observed even if the first doorbell/IPI is
     lost.
-- An IPI is not acknowledged before the consumer has made the corresponding
-  queue work observable to its dispatcher.
+- A protocol acknowledgement requires publication to the local dispatcher.
+  Hardware EOI follows the controller contract; it is not evidence that a
+  message was received, consumed or committed.
 - MMIO/APIC doorbell ordering uses architecture-specific barriers; Rust
   atomic ordering alone does not order device writes.
 - Reverse slot-reuse edge:
@@ -4548,7 +4945,8 @@ Deliverables:
 - Shared queue page ownership policy:
   - producer owns and writes payload and slot-publication pages;
   - consumer maps producer pages read-only;
-  - consumer owns and writes acknowledgement/cursor pages;
+  - consumer owns and writes acknowledgement/cursor pages, read-only to
+    the producer;
   - producer scrubs payload storage only after observing consumption and before
     reuse.
 - Implementation boundary decision: either fixed-width wire frames encoded
@@ -4607,6 +5005,9 @@ protocol waits from becoming hidden lock cycles.
 
 Deliverables:
 
+- Implement admission, drain and retirement on fixed links. Model the last
+  transition until v0.37.10 provides real mapping invalidation. Exercise
+  actual page reuse in v0.37.11.1. Pins survive timeout and owner loss.
 - Fabric link lifecycle state machine:
   - `Absent`;
   - `Creating`;
@@ -4677,7 +5078,7 @@ into reviewable units:
 2. Lineage and selective revocation.
 3. Memory-object pin/freeze/reclaim lifecycle.
 4. TLB invalidation, residency barriers, and address-space activation permits.
-5. DMA/device revoke integration.
+5. DMA/device revoke model; real buffer ownership follows in v0.41.2.
 6. Failure recovery and strong-revoke completion semantics.
 
 Deliverables:
@@ -4868,12 +5269,14 @@ Verification:
   Bind late evidence to the exact transaction, epoch and owner incarnation.
 - Coordinator-death tests prove pending strong-revoke transactions recover,
   abort, or quarantine according to a bounded rule.
-- Tests prove quarantine of a dead participant is sufficient to complete strong
-  revocation only for authority classes whose mappings, DMA, and endpoint
-  operations have been fenced or made unreachable.
+- Tests prove quarantine alone cannot complete strong revocation. Check each
+  authority class against recorded evidence for its mappings, DMA, endpoint
+  operations and outstanding retirements. Isolation cannot substitute for
+  missing mandatory acknowledgements or change a prior caller result.
 - Tests prove an unresponsive-but-still-running core holding a stale TLB entry
-  prevents strong-revoke success unless the core is demonstrably hardware-reset,
-  fenced from execution, or the system halts.
+  prevents success while the required acknowledgements are absent. Distinguish
+  confirmed isolation from quarantine, and both from evidence of drain. A halt
+  or a reset is not a successful caller reply.
 - Mapper tests prove permission reduction/unmap cannot be acknowledged until
   the required flush obligation is consumed.
 
@@ -4896,7 +5299,9 @@ Deliverables:
 - Shared-buffer object descriptors from v0.37.2 are connected to the live
   mapper through checked memory-object plus kernel-address-space authority
   proofs.
-- At least two real hardware page-table roots for kernel/test domains.
+- Build on the fixed v0.37.7.3 roots. Use at least two real kernel/test
+  roots with controlled participants, local grants and a reserved shootdown
+  path. No dynamic cross-core delegation, hotplug or identity reuse yet.
 - Real CR3 switching between those roots in QEMU, with the selected root
   validated before install.
 - Real TLB shootdown path for permission reduction and unmap, consuming the
@@ -4972,8 +5377,9 @@ Verification:
 - Host and QEMU tests reject writable/executable aliases across kernel/test
   address spaces.
 - Host tests reject conflicting cache attributes for aliases.
-- Strong revoke tests prove live shared mappings are torn down or the affected
-  domains are quarantined before success is reported.
+- Require recorded teardown and invalidation from all required participants
+  for success. Exercise a missing acknowledgement, late containment and
+  separate drain: quarantine alone never means success or permits reuse.
 
 Exit criteria:
 
@@ -5029,17 +5435,49 @@ Verification:
   arrival doorbell, or timer/calibration contract.
 - QEMU AP smoke proves timeout plus late-arrival model paths quarantine rather
   than accidentally marking a core online.
-- If this milestone claims actual AP restart or hotplug, QEMU must exercise a
-  real restart path and prove old queued messages, endpoint incarnations,
-  capability-table IDs, and topology snapshots are rejected after restart. If
-  QEMU or hardware cannot support that evidence yet, actual restart/hotplug
-  remains prohibited and the milestone is model/fencing-only.
+- Exercise restart transitions in the model and late arrival on the fixed
+  QEMU cohort. Keep actual restart/hotplug disabled. v0.37.13 must exercise
+  a real restart path and demonstrate rejection of stale queued messages,
+  endpoint incarnations, capability-table IDs and topology snapshots.
 
 Exit criteria:
 
 - AP startup and restart have incarnation/fencing semantics strong enough for
   live fabric queues and authority-bearing messages. Actual AP restart/hotplug
   is not enabled until real restart evidence exists.
+
+### v0.37.11.1 - Live Cross-Core Ownership And Retirement
+
+Goal:
+
+Join the previously separate protocols on real executing CPUs before a
+device or user domain can rely on them.
+
+Deliverables:
+
+- Use a bounded test coordinator on a fixed cohort. Exercise the v0.37.1
+  family through the live transport, including an endpoint call, a grant,
+  activation, a shared mapping, revoke and completion. Every peer applies
+  its own checks. Never write another core's table or allocator directly.
+- Transfer a frame between owners, return it remotely and retire the link.
+  Require the correct owner, generation, drain and translation evidence
+  before scrubbing and reuse. Keep a pending obligation on lost response.
+- Preserve the local control path when ordinary queues fill. Keep the
+  journal and participant decisions distinct from message delivery.
+  No reliance on PCID, restart, userspace or persistent storage.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`.
+  Compare local and remote outcomes with the models. On distinct CPUs
+  exercise delayed activation, duplicate return, link drain, stale doorbell
+  and lost invalidation acknowledgement. Verify the original owner cannot
+  reuse the frame early and an unrelated CPU continues local work.
+
+Exit criteria:
+
+- Cross-core authority and reclamation have live, attributable evidence.
+  Hand off for the normal pentest.
 
 ### v0.37.12 - Formal Models And Fault-Injection Conformance
 
@@ -5123,7 +5561,10 @@ Deliverables:
   provenance recording, and edge revocation traversal.
 - Negative refinement tests where a deliberately broken Rust transition and its
   model disagree.
-- Release-gate checklist for the authority-bearing sequence:
+- Conformance checklist for the authority-bearing sequence. Test existing
+  paths live; use models for future device and AI behavior. Repeat those
+  scenarios with the actual owners in v0.41.2 and v0.61.2 respectively.
+  The items below describe engineering evidence, not new tag checks:
   - real concurrency gate with Rust executing on APs at 2, 4, 8, and configured
     higher core counts, randomized delay/saturation, cache-miss/IPI/fairness
     measurements, and reserved-lane latency evidence;
@@ -5175,6 +5616,10 @@ claim.
 
 Deliverables:
 
+- This is a feature-specific track. Keep the untagged-TLB, fixed-core path
+  usable on QEMU whether or not either optimization ships. Verify each
+  feature independently; enabling one cannot imply support for the other.
+
 - PCID/INVPCID enablement remains disabled by default until this milestone or a
   later replacement provides:
   - PCID allocator;
@@ -5212,6 +5657,12 @@ Separate deterministic QEMU/KVM evidence from production multicore coherence
 claims.
 
 Deliverables:
+
+- This parallel hardware track conditions physical-platform claims only.
+  Continue the QEMU path at v0.38.0 from v0.37.12 without waiting for a
+  board, hardware counters or optional v0.37.13 features. Keep the local
+  development host at or below 12 vCPUs; larger runs require a separately
+  provisioned host. Never extrapolate successful counts.
 
 - Bare-metal x86_64 SMP queue stress with actual AP execution.
 - Bare-metal TLB-shootdown stress covering permission reduction, unmap, and
@@ -5289,7 +5740,9 @@ Deliverables:
 - Framebuffer driver crate or boot framebuffer wrapper classification.
 - Timer driver classification.
 - Interrupt controller classification.
-- Bootstrap-trusted driver policy.
+- Bootstrap-trusted driver policy. Through v0.44.3 use separately built
+  first-party adapters in the trusted QEMU profile. Define their removal
+  or broker handoff at v0.48.3. A crate boundary is not device isolation.
 - Explicit statement that bootstrap drivers are exceptions, not the long-term
   driver model.
 
@@ -5309,10 +5762,13 @@ Discover virtual hardware in QEMU.
 
 Deliverables:
 
-- PCI scan or virtio-mmio scan, depending on chosen QEMU path.
+- Pin the initial x86_64 QEMU profile to q35 and modern Virtio PCI. Bound
+  discovery, validate BAR extents and capabilities, inventory pre-enabled
+  devices and account for firmware ownership. No virtio-mmio dependency.
 - Device objects created.
 - Resources listed.
-- Bus mastering disabled until driver bind where applicable.
+- Keep bus mastering disabled until v0.41.2 admission and queue setup.
+  A device whose prior activity cannot be quiesced is not eligible.
 
 Verification:
 
@@ -5385,6 +5841,68 @@ Exit criteria:
 - IRQ delivery is an owned, transferable capability path rather than ambient
   hardware state.
 
+### v0.41.2 - Device Buffer Ownership And Reset
+
+Goal:
+
+Connect the v0.37.9 pin and revoke rules to a trusted QEMU DMA path before
+any driver submits a descriptor.
+
+Deliverables:
+
+- Bind an approved device incarnation, transfer direction, byte extent,
+  frame pins, cache discipline, completion owner and budget. Model CPU-owned,
+  submitted, completed, draining and quarantined buffers. Enforce zeroing,
+  global alias checks, ordered publication and synchronization on return.
+- Allow only a trusted broker and trusted device in the initial profile.
+  Bounce buffers constrain what the broker shares, not what the device
+  can address. No direct DMA authority for external drivers here.
+- Stop submissions, mask and drain IRQs, quiesce or reset the device and
+  retire translations as applicable. Release pins only on recorded drain.
+  A stale completion, disabling bus mastering or a timeout is not proof.
+
+Verification:
+
+- Run `cargo test --locked --workspace`. Exercise direction mismatches,
+  partial transfers, cancellation during reset, late completions and lost
+  drain evidence. Compare pins and charges with the revoke model. Inspect
+  the QEMU device before bind; verify no premature DMA enablement.
+
+Exit criteria:
+
+- Device-visible storage has an owner through reset and failure.
+  Hand off for the normal pentest.
+
+### v0.41.3 - Virtio PCI Transport And Queue Lifecycle
+
+Goal:
+
+Provide one checked transport that the RNG, block, serial, network and
+display adapters can reuse.
+
+Deliverables:
+
+- Select a bounded initial feature set and queue format. Check negotiation,
+  device status transitions, queue layout and capacity before enablement.
+  Allocate and pin ring storage through v0.41.2, not ordinary heap pointers.
+- Bind descriptor ownership to a queue generation. Order publication,
+  notification, completion and reuse using device-specific barriers. Bound
+  device-reported IDs and lengths against private outstanding requests.
+- Implement poll, interrupt and reset paths. Close admission before teardown,
+  retain pins on unconfirmed reset and invalidate the old queue generation.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`.
+  Exercise negotiation and reset on a present QEMU device without consuming
+  data. Model wraparound, full queues, duplicate and short completions,
+  delayed IRQs and removal. Repeat the data path with v0.42.0.
+
+Exit criteria:
+
+- A device can bind and reset without an application driver.
+  Hand off for the normal pentest.
+
 ### v0.42.0 - Virtio RNG
 
 Goal:
@@ -5393,14 +5911,17 @@ Add simple entropy-capable virtio device.
 
 Deliverables:
 
-- Virtio common support.
+- Use the common v0.41.3 transport. Keep the existing boot-seed path
+  independent; route completed samples through the v0.37.0.8 source policy.
 - Virtio RNG driver.
 - Entropy service queue.
 - Driver telemetry.
 
 Verification:
 
-- Entropy request completes.
+- Run `cargo xtask qemu-suite`. Show an actual request, completion, drain
+  and reset through the trusted broker. Refuse missing, empty or rejected
+  samples without promoting transport success to token readiness.
 
 Exit criteria:
 
@@ -5415,7 +5936,8 @@ Read blocks in QEMU.
 Deliverables:
 
 - Virtio block driver.
-- DMA/buffer policy for QEMU.
+- Apply v0.41.2 to read-only QEMU media, including short reads and reset.
+  No implicit write or persistence rights.
 - Block request queue.
 - Read one block.
 
@@ -5511,7 +6033,8 @@ Expected serial:
 
 Verification:
 
-- QEMU smoke creates a basic display resource or reports the expected fallback.
+- QEMU smoke creates a resource and verifies scanout with the device.
+  Run separately without it; fallback must not print the GPU success marker.
 - Driver diagnostics expose dimensions and format while redacting raw backing
   addresses.
 
@@ -5630,8 +6153,9 @@ Verification:
 - Host tests cover partial copy-in faults, incomplete-snapshot discard, failed
   completion copy-out, no shadow-cursor advance on failure, and bounded ingress
   budget exhaustion from invalid submissions.
-- QEMU smoke exercises at least one rejected user-memory access without
-  corrupting kernel state.
+- QEMU smoke exercises a rejected access against a controlled test mapping
+  without corrupting kernel state. Repeat successful, crossing and rejected
+  copies against an actual user root in v0.45.0.
 
 Exit criteria:
 
@@ -5878,11 +6402,13 @@ Deliverables:
 
 Verification:
 
-- Kernel validates mapping layout.
+- Verify the live layout and v0.44.4 copy paths against the installed user
+  root, including faults and access-window restoration. Keep the submission
+  queue inert until v0.45.1 validates ingress.
 
 Exit criteria:
 
-- User-mode entry can begin.
+- User roots can back a task. They are not yet runnable.
 
 ### v0.45.1 - Hostile Userspace Queue Ingress Contract
 
@@ -5964,6 +6490,65 @@ Exit criteria:
   double-fetch, shared-reference hazards, and security dependence on
   user-controlled generation counters.
 
+### v0.45.2 - Initial Domain Ownership And Trap Contract
+
+Goal:
+
+Define what can execute, who can stop it and where a fault returns before
+the first user instruction.
+
+Deliverables:
+
+- Bind one task, one activation permit, one owner CPU, an address space,
+  local capability table, scheduling context and TLS slot to a fresh domain
+  incarnation. Apply the v0.46.6 single-task restrictions from creation.
+- Define staged, runnable, running, blocked, stopping and retired states.
+  Specify who wakes or cancels a wait and who holds the exit record. On
+  fatal fault or exit, stop activation and retain resources until fenced.
+- Specify a private, versioned test entry, yield and exit convention for
+  sealed fixtures only. No general executable parser, service discovery,
+  stable syscall ABI or ambient user authority is needed.
+
+Verification:
+
+- Run `cargo test --locked --workspace`. Enumerate legal transitions and
+  reject second owners, missing context, duplicate wake, stale return and
+  fault during stop. Verify no partial construction is runnable.
+
+Exit criteria:
+
+- A fixture can be staged, stopped and accounted for without entering it.
+  Hand off for the normal pentest.
+
+### v0.45.3 - Context Switch And Trap Return
+
+Goal:
+
+Exercise the real switch path before using a user workload as its test.
+
+Deliverables:
+
+- Couple address-space activation, guarded kernel stack selection, local
+  interrupt entry and current-task publication. Keep the CPU's exception
+  stack valid during the transition; switch only from a safe context.
+- Define save, restore and first-use clearing for general registers, flags,
+  TLS bases and supported extended state. Reject unsupported state. Apply
+  v0.44.5 return checks and update the privileged stack on each dispatch.
+- Use the local timer, wait queues and idle path for deterministic yield,
+  block, wake and exit. Contain failed restores before a second task runs.
+
+Verification:
+
+- Run `cargo xtask qemu-suite`. Alternate two kernel-owned fixtures with
+  distinct register, stack and TLS sentinels. Interrupt the switch at
+  defined boundaries, verify guard and owner checks and repeat with actual
+  user returns in v0.46.0 and forced preemption in v0.46.2.
+
+Exit criteria:
+
+- A CPU can transfer execution without sharing task-private state.
+  Hand off for the normal pentest.
+
 ### v0.46.0 - Enter Ring 3
 
 Goal:
@@ -5975,7 +6560,8 @@ Deliverables:
 - User entry with `iretq` or chosen path.
 - User stack.
 - User fault handling.
-- Return/exit path.
+- Use the v0.45.2 test convention for return and exit. Only cooperative,
+  bounded fixtures are admitted until forced preemption works.
 
 Expected serial:
 
@@ -5985,7 +6571,10 @@ Expected serial:
 
 Verification:
 
-- Tiny user program exits or loops safely.
+- Run a tiny program through first entry, yield, resumption and observed
+  exit. Repeat with a controlled user fault. Verify another task can run,
+  user registers do not bleed across returns and no failed task resumes.
+  A loop, halt or pre-entry serial line is not completion.
 
 Exit criteria:
 
@@ -6017,8 +6606,8 @@ Deliverables:
   atomic orderings, ownership transitions, and recovery behavior.
 - Non-atomic structured payloads require exclusive ownership transfer before
   access.
-- `aesynx-rt` or the userspace SDK exposes safe shared-ring and shared-atomic
-  types rather than arbitrary mutable shared slices.
+- Use private fixture bindings for shared rings and atomics. Publish those
+  checked types in v0.47.0 rather than exposing mutable shared slices.
 - Strong-revocation teardown of user-domain shared mappings through the v0.37.9
   protocol.
 - TLB shootdown acknowledgements that bind user address-space incarnation,
@@ -6034,9 +6623,10 @@ Verification:
   proves both observe the same backing object.
 - QEMU smoke proves one domain cannot write through a read-only shared mapping.
 - Host tests prove shared writable regions cannot be wrapped in safe aliased
-  non-atomic references through the public runtime APIs.
-- QEMU smoke proves strong revoke tears down the mapping or quarantines the
-  affected domain before success is reported.
+  non-atomic references through the fixture bindings. Repeat at SDK export.
+- QEMU smoke verifies teardown and recorded invalidation before reporting
+  success. Missing evidence returns the v0.37.9 failure result and keeps
+  pages pinned. Quarantine alone is not teardown.
 - Host and QEMU tests reject W+X and cache-attribute alias conflicts across
   user address spaces.
 
@@ -6142,6 +6732,10 @@ execution authority or losing scheduler state.
 
 Deliverables:
 
+- First migrate a whole single-task fixture. Model outstanding calls and
+  donation now; reject unsupported live wait states before freeze. Exercise
+  actual blocked transfers after v0.46.4 and through the v0.48.3 monitor
+  path before declaring waiting tasks migratable.
 - Transactional migration state machine:
   - source running/owned;
   - source frozen and destination pending;
@@ -6208,6 +6802,9 @@ entry conventions.
 
 Deliverables:
 
+- Replace the private fixture convention. Rerun entry, fault, grant, reply,
+  budget donation and cancellation with the fixed wire schema. Require the
+  same semantics on local fast paths and remote routes.
 - Exact x86_64 register calling convention for syscall entry, return, and
   faulted return.
 - Architecture-neutral ABI semantics are separated from architecture-specific
@@ -6381,8 +6978,10 @@ Exit criteria:
 
 Goal:
 
-Define the first native userspace execution model before ABI/runtime work can
-accidentally grow shared-address-space thread semantics.
+Check the v0.45.2 contract against the real entry, migration, syscall and
+fault paths before publishing a runtime. Use the fixture factory here and
+repeat the lifecycle cases with transactional spawn and teardown in
+v0.47.3 and v0.47.4.
 
 Deliverables:
 
@@ -6408,7 +7007,7 @@ Verification:
 
 - Host ABI tests prove task-create, thread-create, task-join, and thread-join
   requests are undefined or rejected before mutation.
-- Spawn tests prove a new initial domain contains exactly one runnable task.
+- Fixture creation tests prove an initial domain has one runnable task.
 - Exit and fatal-fault tests prove the domain teardown state machine is entered.
 - Fault-delivery tests prove an exception handler task inside the same initial
   domain is rejected; an external pager/debug service with attenuated authority
@@ -6441,9 +7040,11 @@ Deliverables:
   endianness, and value-schema IDs.
 - Safe wrappers over the v0.46.4 syscall/endpoint ABI. Runtime wrappers do not
   expose kernel-private structs or raw unchecked capability IDs as authority.
+- Publish the v0.46.1 checked ring and atomic types. Repeat their alias
+  and revocation tests on the public wrappers.
 - User TLS contract:
-  - TLS is either explicitly unsupported in the first runtime profile or has a
-    documented startup block layout;
+  - document the startup block layout for the single initial TLS instance;
+    reject incompatible TLS profiles before launch;
   - user FS base is canonical and range-validated against the current user
     address space;
   - user GS is prohibited or reserved when kernel per-core state uses GS;
@@ -6477,7 +7078,7 @@ Verification:
 - User program writes through console/log queue.
 - Host tests verify ABI layout sizes, alignments, endianness, reserved-bit
   rejection, and no Rust-only enum layout in public ABI values.
-- Host/QEMU tests cover TLS unsupported-mode rejection or TLS base validation,
+- Host/QEMU tests cover incompatible TLS profiles, TLS base validation,
   save/restore, migration handoff, teardown reset, and FSGSBASE policy.
 - Host tests fuzz startup-block offsets, counts, padding, table-local handles,
   generation reuse, and forbidden pointer/address fields.
@@ -6506,6 +7107,8 @@ Deliverables:
 - App/package manifest schema with artifact kind, target, entry point,
   exported commands, requested capabilities, SBOM, and provenance fields.
 - Developer command flow for build, package, inspect, and QEMU-run smoke.
+  Test packaging here. Run the built native template through v0.51.0 and
+  the WASM template through v0.58.1 before claiming end-to-end execution.
 - Explicit rule that app developers use `aesynx-abi`, `aesynx-rt`, manifests,
   and capability handles rather than kernel-private headers or internals.
 
@@ -6522,6 +7125,38 @@ Exit criteria:
 
 - External developers have a documented path for writing Aesynx apps without
   learning kernel internals.
+
+### v0.47.1.1 - Sealed Bootstrap Object Index
+
+Goal:
+
+Break the dependency between the first loader, init, discovery and the
+later general object store.
+
+Deliverables:
+
+- Package independent component bytes and canonical load plans as boot
+  data. Bind a bounded, versioned index to an approved verification root
+  supplied independently of the payload. Separate identity, signature,
+  permitted boot role and requested rights. A digest is not authorization.
+- Name init, monitors and essential service images directly by sealed
+  identity. Resolve them without disk, network, a running loader or a
+  name service. Pin the verified bytes through final mapping or rollback.
+- Provide capability-scoped lookup and enumeration for a minimal read-only
+  name index. Add shell and command entries when built. Reuse this interface
+  for v0.52.0; no kernel extension loading or general package resolver.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`.
+  Verify the index from retained boot data. Test omitted or conflicting
+  roles, overlapping extents, wrong target, changed bytes, stale schema,
+  missing trust root and failed cleanup. No payload executes here.
+
+Exit criteria:
+
+- Boot objects are discoverable and sealed independently of userspace.
+  Hand off for the normal pentest.
 
 ### v0.47.2 - Executable Object Loader And User ASLR
 
@@ -6734,8 +7369,10 @@ Verification:
   signature/manifest.
 - Host tests prove transactional failure removes every partially installed
   segment and returns quotas/capability reservations.
-- QEMU smoke loads init from a sealed boot-capsule load plan, then loads a
-  second static executable through the loader service when available.
+- Stage an init-role fixture from the sealed index in QEMU and unwind it
+  without dispatch. Verify a second static executable through a loader
+  fixture, then repeat against the real service in v0.48.3. Staging is
+  neither successful spawn nor evidence of init boot.
 - ASLR tests prove independent domain-separated placement for executable, stack,
   heap, and mapping region, and prove deterministic mode is marked
   non-production.
@@ -6756,6 +7393,9 @@ Deliverables:
 
 - Spawn transaction state machine for staging, validation, commit, abort, and
   recovery.
+- Exercise the factory with bounded fixtures. Define the stop, fence and
+  rollback path before first activation. Pin uncertain resources and keep
+  general service launch disabled until v0.47.4 handles live teardown.
 - Typed domain-lifecycle capabilities are entries in the central kind-to-right
   matrix, not local ad hoc enums:
   - `DomainFactoryRights::SPAWN`;
@@ -6919,7 +7559,10 @@ Deliverables:
 
 - `aesynx-init`.
 - Initial capability bundle.
-- Boot object lookup.
+- Look up init by its sealed v0.47.1.1 role. Supply explicit console,
+  launch, local control and supervision handles. Preserve a minimal
+  diagnostic path if init cannot start; do not require a running monitor,
+  driver manager, object server or name service to recover init.
 - Init executable loaded from a sealed executable object or boot-capsule load
   plan validated by v0.47.2.
 - Init domain created through the v0.47.3 spawn transaction.
@@ -6942,6 +7585,135 @@ Exit criteria:
 
 - Userspace boot exists.
 
+### v0.48.1 - Per-Core Userspace Monitors
+
+Goal:
+
+Move agreement and policy out of privileged bootstrap code once a native
+supervisor can start independent service domains.
+
+Deliverables:
+
+- Init launches a separately built monitor on each admitted core through
+  the bootstrap factory. Hand over only that core's control endpoints,
+  resource budget and authenticated peer introductions. Keep the CPU driver
+  responsible for local checks, trap delivery, scheduling and fencing.
+- Move the v0.37.7 inventory item by item. Give the monitor protocol and
+  routing decisions; keep the local decision witness and execution fence
+  independent of its lifetime. Revoke bootstrap orchestration rights after
+  handoff. Exclude test coordinators from the normal image.
+- Restart from an isolated, bounded journal and surviving participant
+  records, with a new incarnation. Reconcile open decisions before new
+  admission. Replay the v0.37.4.1 snapshot and catch-up protocol. If evidence
+  is insufficient, refuse the affected operation. No implicit leader
+  takeover, global mutable registry or disk dependency.
+
+Verification:
+
+- Run `cargo xtask qemu-suite`. Boot one and four cores. Compare component
+  identities, rights and live control routes before and after handoff.
+  Stop a monitor mid-decision. Check unrelated local scheduling and IPC,
+  bounded refusal of dependent work and replay after supervised restart.
+
+Exit criteria:
+
+- Normal coordination runs in userspace and local enforcement survives it.
+  Hand off for the normal pentest.
+
+### v0.48.2 - Service Discovery And Rebinding
+
+Goal:
+
+Find a service without turning its name, location or registry into authority.
+
+Deliverables:
+
+- Bootstrap the directory from explicit init handles. Publish scoped names
+  with protocol version, instance and endpoint generations, owner, readiness
+  and expiry. Discovery returns a candidate; require a separate checked grant
+  before use. Local and remote resolution enforce the same rights.
+- Specify dependency order, startup timeouts, withdrawal, cached route
+  invalidation and restart backoff. Reject circular startup requirements.
+  Make stale addresses fail closed, not redirect an in-flight call to a
+  replacement. Retry only with a known outcome or an idempotency key.
+- Keep established independent endpoints usable during directory failure
+  within their existing grants and lifetime. No global lookup per message.
+
+Verification:
+
+- Run `cargo test --locked --workspace` and `cargo xtask qemu-suite`.
+  Exercise simultaneous registrations, incompatible versions, lost lookup,
+  directory restart, service replacement and a reply from an old instance.
+  Verify no authority is acquired by lookup or inherited by name reuse.
+
+Exit criteria:
+
+- Services can be found and replaced without silently rebinding a call.
+  Hand off for the normal pentest.
+
+### v0.48.3 - Live Service Handoff And Recovery
+
+Goal:
+
+Prove the monitor, loader, driver and scheduling contracts work together
+before the shell depends on them.
+
+Deliverables:
+
+- Start a confined loader for a second static executable. Replace a QEMU
+  bootstrap service with a user-domain endpoint, initially the Virtio serial
+  service over a trusted transport broker. Drain before transfer; never
+  give two drivers control or require the new service to log its own startup.
+- Make a cross-core call with an attenuated buffer grant. Exercise bounded
+  wait, cancellation, budget return, migration of an eligible waiting task,
+  strong revoke, teardown and successful subsequent service use.
+- Restart a monitor and the service separately. Fence stale routes and
+  old grants. Preserve an independent diagnostic and local-work path.
+  Distinguish a software restart from a CPU restart or isolated DMA.
+
+Verification:
+
+- Run `cargo xtask qemu-suite` on four vCPUs. Place caller, service and
+  independent work on distinct CPUs. Stall coordination, fill an ordinary
+  queue and resume in separate runs. Reconcile journal, reply counts, CPU
+  budgets, grants and buffer pins. Repeat locally as a semantic control.
+
+Exit criteria:
+
+- The live service path works without a privileged global coordinator.
+  Hand off for the normal pentest.
+
+### v0.48.4 - Supervised Quiescence And Reboot
+
+Goal:
+
+Give the shell a bounded system-control operation without giving it direct
+hardware reset or the power to impersonate every service.
+
+Deliverables:
+
+- Route a separately authorized request to the supervisor. Record the
+  shutdown generation, stop new admission and withdraw service routes.
+  Keep completion, control, timer and diagnostic paths available.
+- Quiesce clients before providers. Settle or quarantine pending transfers,
+  stop device work, drain interrupts and DMA, then park secondary CPUs with
+  their own acknowledgements. Retain the reset path until the end.
+- Report incomplete shutdown on timeout. A permitted forced platform reset
+  is distinct from clean shutdown: never synthesize drain acknowledgements,
+  recycle uncertain resources or carry capabilities across the next boot.
+
+Verification:
+
+- Run `cargo xtask qemu-suite`. Test a denied request, duplicate request,
+  normal shutdown and one unresponsive participant. Verify shutdown order,
+  preserved control progress and that only a fresh boot session can start
+  services again. Repeat via the shell in v0.49.0.
+
+Exit criteria:
+
+- A supervisor can distinguish clean quiescence from forced reset.
+  Hand off for the normal pentest.
+
 ### v0.49.0 - Native Shell Built Into Init
 
 Goal:
@@ -6957,11 +7729,14 @@ Deliverables:
   - version
   - echo
   - reboot
+- Keep the command loop separate from init's root handles. Reboot goes
+  through a narrowly authorized supervisor request with bounded quiescence;
+  a command string is never itself permission to reset the machine.
 
 Verification:
 
-- Serial script sends `help`.
-- Output matches.
+- Check the serial response to `help`. Exercise the v0.48.4 supervisor
+  path with and without reboot authority.
 
 Exit criteria:
 
@@ -6978,12 +7753,14 @@ Deliverables:
 - `aesynx-shell`.
 - Process spawn service.
 - Init starts shell.
-- Shell owns console caps.
+- Shell receives console caps and scoped service handles, never init's
+  bootstrap bundle. Remove the built-in loop from normal boot.
 - Initial shell telemetry events.
 
 Verification:
 
-- Init restarts shell if it exits.
+- Init restarts shell if it exits. Exercise crash-loop backoff, console
+  handback and rejection of the old shell's handles after replacement.
 
 Exit criteria:
 
@@ -7002,6 +7779,8 @@ Deliverables:
 - `/bin/objects`.
 - `/bin/ps`.
 - `/bin/log`.
+- `/bin/cores` and `/bin/drivers` via scoped, redacted status endpoints.
+  Use the sealed boot index for `objects /bin` until the RAM graph exists.
 - `run` shell command.
 - Initial Aesynx Value Model for simple records and tables.
 - Command manifest format with declared capabilities and output type.
@@ -7009,7 +7788,10 @@ Deliverables:
 Verification:
 
 - Shell runs `/bin/echo hello`.
-- Shell can inspect a command manifest.
+- Shell can inspect a command manifest. Run the v0.47.1 template with
+  and without a requested grant. Check the demo commands, then exercise
+  single-task spawn, migration, fault, exit, kill, restart and teardown
+  before introducing shared-address-space tasks.
 
 Exit criteria:
 
@@ -7023,7 +7805,9 @@ Start the modern Aesynx userspace model from `docs/userspace-vision.md`.
 
 Deliverables:
 
-- Typed pipeline channel prototype.
+- Typed, bounded pipeline channels with backpressure, end-of-stream and
+  cancellation. Charge queued buffers and release outstanding grants when
+  either stage exits. Keep authority out of ordinary value serialization.
 - `where` filter for simple record fields.
 - `view` text fallback renderer for tables.
 - Pipeline type mismatch error.
@@ -7033,7 +7817,8 @@ Verification:
 
 - `objects /bin | view` renders a table.
 - `objects /bin | where kind == "Executable" | view` filters records.
-- Invalid pipeline type fails before execution.
+- Invalid pipeline type fails before execution. Stop a full downstream
+  stage; verify upstream wake, cancellation and budget recovery.
 
 Exit criteria:
 
@@ -7160,8 +7945,9 @@ Load userspace objects from a bundle.
 
 Deliverables:
 
-- Bundle format.
-- Kernel module loading.
+- Extend the v0.47.1.1 minimal index into the general boot bundle. Load
+  boot modules as sealed data, never privileged extension code. Preserve
+  separate component manifests, load plans and grant decisions.
 - Root object.
 - Name index.
 - `/system/init`.
@@ -7170,7 +7956,9 @@ Deliverables:
 
 Verification:
 
-- Kernel loads init from bundle.
+- Kernel loads init from the general bundle. Replace one command while
+  retaining kernel and init identities. Repeat the shell and monitor demos
+  and reject inconsistent roots without publishing a partial index.
 
 Exit criteria:
 
@@ -7184,6 +7972,9 @@ Implement immutable object graph in RAM.
 
 Deliverables:
 
+- Start with the storage-neutral boundary described in v0.53.1. Import
+  the boot root without changing existing handles or granting access by
+  hash. Keep the RAM backend behind the same capability-checked service.
 - Object nodes.
 - Content hash.
 - Root set.
@@ -7256,14 +8047,17 @@ Collect unreachable RAM objects.
 
 Deliverables:
 
-- Mark roots.
-- Trace children.
-- Sweep unreachable.
+- Mark retained roots, live handles, executing images, mappings, outstanding
+  transfers, pending decisions and explicit snapshot pins.
+- Trace children against a versioned root snapshot. Fence new references
+  or revalidate before sweep; a missing owner report defers reclamation.
+- Sweep only objects with confirmed unreachability and completed drain.
 - GC telemetry.
 
 Verification:
 
-- Test object collected only when unreachable.
+- Test a retained version, a concurrent publication, a lost owner reply
+  and a revoked but still mapped executable. Collect only after final drain.
 
 Exit criteria:
 
@@ -7305,9 +8099,9 @@ Run tiny verified bytecode.
 
 Deliverables:
 
-- Interpreter.
-- Fuel decrement.
-- Host calls.
+- Confined userspace interpreter over the exact verified object.
+- Fuel decrement including bounded host-call costs and cancellation.
+- Explicit host-call grants; no access to the interpreter's own handles.
 - Capability checks.
 
 Verification:
@@ -7514,7 +8308,9 @@ Run an advisory policy safely.
 
 Deliverables:
 
-- Fixed-point heuristic model.
+- Evaluate the fixed-point heuristic in userspace in shadow mode. Check
+  proposed actions against current local state; defer live scheduler
+  influence to the metered v0.61.2 service.
 - Confidence score.
 - Deterministic fallback.
 - Model disable boot flag.
@@ -7523,7 +8319,8 @@ Deliverables:
 Verification:
 
 - Disable flag restores baseline.
-- Model cannot choose invalid core.
+- Reject an invalid or stale target. Confirm identical dispatch with
+  shadow advice enabled, absent or delayed.
 
 Exit criteria:
 
@@ -7563,6 +8360,8 @@ validation, or become a hidden reference monitor.
 
 Deliverables:
 
+- Repeat the v0.37.12 advisory scenarios with the actual service and
+  the v0.37.0.3 no-advisor dispatch trace as a control.
 - AI/model execution runs outside ring 0 in a capability-confined policy
   service, not in the scheduler hot path.
 - Preemptive timer enforcement is a hard dependency before Aesynx may claim an
@@ -7691,10 +8490,17 @@ Deliverables:
 - Userspace smoke.
 - Shell smoke.
 - Optional virtio smoke.
+- Record a distinct live multikernel scenario. On four vCPUs, trace an
+  actual shell request across monitor-managed domains, grant and retire
+  a buffer, stop a monitor and observe independent local progress before
+  rebinding. Compare results with one vCPU; distinguish private state,
+  delegated sharing and measured progress from four startup messages.
 
 Verification:
 
-- `cargo xtask smoke-qemu` passes.
+- Run `cargo xtask qemu-suite`. Keep the single-core fallback, four-core
+  service exercise and optional devices distinct in the report. Record
+  omitted profiles as untested, never as passing via fallback.
 
 Exit criteria:
 
@@ -7894,6 +8700,9 @@ Required:
 
 Preferred:
 
+- Four-core QEMU multikernel demonstration from v0.62.0: independent local
+  dispatch, real IPC, user-domain coordination and recovery. A one-core
+  build can demonstrate the base OS only, not this claim.
 - QEMU multicore boot through SMP/APIC hardware mechanisms.
 - Core-to-core ping/pong.
 - Capability grant over IPC.
@@ -7916,7 +8725,8 @@ Explicit non-goals:
 - Unix shell semantics.
 - Text-only pipeline model as the native design.
 - Desktop UI.
-- GPU driver.
+- Accelerated graphics or physical GPU drivers (basic Virtio scanout is
+  a separate QEMU feature).
 - Real hardware support.
 - Production-grade storage persistence.
 - Online AI learning.
@@ -7971,6 +8781,26 @@ any post-1.0 item becomes an actual release target, it must be expanded into the
 same `Goal`, `Deliverables`, `Verification`, and `Exit criteria` structure used
 above, and its exit criteria must include the pentest handoff/tag-readiness
 gate for the exact tag.
+
+Keep these dependencies when expanding the post-1.0 tracks:
+
+- v1.1 needs a tested write, flush and recovery path before persistent
+  snapshots. Start with the trusted v0.41.2 broker; keep external device
+  control behind v1.2. Test interruption before and after root publication.
+  Restoring object content must not restore old authority or entropy state.
+- v1.2 extends the v0.48.3 service handoff to isolated device control.
+  v1.4 reuses that boundary for real devices; a fake device needs no DMA.
+- Prioritize AArch64 QEMU. The RISC-V preview is independent of the
+  AArch64 parity work in v1.3.2 and v1.3.3. Reuse the wire and ownership
+  models, then repeat local traps, protection, AP execution, ordering and
+  invalidation on each backend before reporting equivalent support.
+- v1.5 extends v0.61.2 with regression and rollback, not a second decision
+  path. v1.6 uses native service lifetimes and quotas; v1.7 adds a distinct
+  guest boundary, not a requirement for ordinary capsules.
+- v1.8 changes the boot producer, not the verified object contract. Exercise
+  both producers against the same handoff cases. v1.9 can model packages
+  offline, but live activation and recovery depend on v1.1 and component
+  teardown. Package rollback never restores old grants.
 
 ### v1.1 - Storage Persistence
 
@@ -8048,6 +8878,27 @@ gate for the exact tag.
   fabric queue is enabled on RISC-V.
 - Explicit note that RISC-V 32 is later work after the ABI and atomic
   requirements are proven portable.
+
+### v1.3.2 - AArch64 Local Execution And Fabric
+
+- Move beyond the v1.3 boot preview. Bring up secondary CPUs on QEMU
+  `virt`, install private roots, exception stacks and local timers, and
+  demonstrate independent dispatch. Exercise actual interrupt delivery.
+- Repeat concurrent queue publication, acknowledgement, doorbell wake,
+  remote invalidation and ownership retirement with the AArch64 backend.
+  Compare observable results with x86_64, not instruction sequences.
+- Keep this a QEMU result, not a physical weak-memory or device claim.
+  This depends on v1.3, not on completion of the RISC-V preview.
+
+### v1.3.3 - AArch64 Native Service Parity
+
+- Implement EL0 entry, return, usercopy, preemption, runtime startup and
+  sealed loading for an AArch64 build of the same native interfaces.
+- Boot init and the per-core monitors. Repeat service handoff, restart,
+  typed command and single-core versus multicore scenarios on both
+  architectures. Include DMA and persistence only with backend evidence.
+- Resolve or document backend differences before v2.0. A shared source
+  tree, boot log or host model alone does not demonstrate parity.
 
 ### v1.4 - Bytecode Driver Prototype
 

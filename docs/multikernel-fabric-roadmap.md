@@ -60,6 +60,26 @@ are allowed as scaffolding while there is no userspace, but each authority
 surface must have a migration path out of ring 0 before it becomes a production
 claim.
 
+### From Model To Live Services
+
+Follow the [release sequence](RELEASE_PLAN.md#execution-order). These are
+different demonstrations, not interchangeable ways of reporting "online":
+
+- v0.37.0.13 proves four processors arrived. v0.37.7.3 and v0.37.7.4
+  establish private mappings and independent local dispatch. An AP must
+  make progress with the bootstrap dispatcher idle.
+- v0.37.8 tests concurrent transfer on pinned pages. v0.37.11.1 connects
+  grants, revoke, remote free and actual page retirement. A full normal
+  queue cannot consume control reserves. No timeout transfers ownership.
+- v0.48.1 replaces bootstrap coordination with per-core userspace monitors.
+  v0.48.2 introduces scoped discovery. v0.48.3 exercises service handoff,
+  monitor loss and recovery on real endpoints. Keep decision witnesses
+  separate from a replaceable coordinator. When evidence is incomplete,
+  preserve unrelated local service and deny the dependent operation.
+- v0.62.0 repeats this from the shell. Report the participating cores,
+  component boundaries and outcomes, not just successful boot. Keep
+  software replacement distinct from CPU reset and device isolation.
+
 ## Fabric Peers
 
 A fabric peer can be more than an x86_64 CPU core. Long-term candidates include:
@@ -183,7 +203,9 @@ A true multikernel cannot rely on one global lock for authority state.
 Capability revocation, service routing, driver ownership, and system policy
 updates need replicated-state rules:
 
-- Every replicated record has an owner or coordinator.
+- Every replicated record has one authoritative writer. A replacement
+  coordinator must recover the decision history, not assume ownership.
+  v0.37.4.1 defines snapshot, catch-up, gap recovery and owner fencing.
 - Updates carry monotonic epochs.
 - Stale epochs fail closed.
 - Critical authority changes use prepare/commit or an equivalent two-phase
@@ -206,12 +228,14 @@ Revocation has two classes:
 
 - Prospective revocation: no operation beginning after the linearization point
   may succeed.
-- Strong revocation: when revoke returns, no stale operation, mapping, DMA
-  request, delegated entry, or in-flight endpoint operation may still commit.
+- Strong revocation: when the caller receives `Revoked`, no stale operation,
+  mapping, DMA request, delegated entry or in-flight call may still commit.
 
 The prospective-revoke linearization point is distributed. It is reached only
 after every core capable of local authorization has installed a deny/freeze
-fence for the new epoch, or that core has been fenced, quarantined, or reset.
+fence for the new epoch or has been verifiably prevented from executing.
+Record evidence for each participant, including outstanding holders on
+detached edges. Quarantine or silence alone does not establish a fence.
 Every cached authorization proof must either be invalidated or represented by a
 registry-visible lease that revocation can drain, and new proof issuance is
 blocked during the transition. Local epoch caches are advisory; they do not
@@ -221,7 +245,10 @@ locally installed revocation fence.
 Strong revocation requires more than an epoch bump. It needs freeze/ack/commit
 or equivalent agreement, mapping teardown, local and remote TLB invalidation
 acknowledgements, DMA quiesce/cancel/drain, in-flight IPC cancellation or
-replay rules, and timeout handling for failed peers.
+replay rules, and timeout handling for failed peers. Preserve the first
+caller result across recovery. `FailedContained` and `FailedUncontained`
+are both failures, even if later containment succeeds. Keep resource drain
+and reuse separate from the caller result.
 
 Selective revocation needs lineage semantics. A strong-revoke transaction names
 whether it revokes one entry, a delegation subtree, a revocation domain, or the
@@ -245,8 +272,9 @@ reuse generation, mapping generation, virtual range, operation class, target
 core incarnation, and revocation transaction ID. An acknowledgement is valid
 only after the invalidation instruction and required architectural
 serialization have completed. A core that is unresponsive but still executing
-with possible stale TLB reachability prevents strong-revoke success unless it is
-hardware-reset, fenced from execution, or the system halts.
+with possible stale TLB reachability prevents strong-revoke success. A reset
+or execution fence may establish containment, but cannot manufacture missing
+invalidation or drain receipts.
 
 ## Topology And Routing
 

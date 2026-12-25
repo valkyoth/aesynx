@@ -48,7 +48,7 @@ reports that grant; it does not implement these transaction phases.
 
 Same-transaction redelivery is abstracted as stuttering. This does not check
 wire-level deduplication, competing transactions, post-commit revocation,
-loss of all witnesses, or the Rust implementation. The v0.37.1 grant
+loss of all witnesses, or the Rust implementation. The v0.37.1.2 grant
 milestone must close the commit-to-activation window before live use.
 
 ## Fabric queue
@@ -239,7 +239,8 @@ not new Rust APIs:
 | `RecoverEvidence`, `SealLoss`, `Reclaim` | Decision witness, participant fences, retired references, tombstone identity and outstanding backing obligations. |
 
 These checks abstract placement, identity and reservation evidence as fixed
-roles or approvals. The detailed v0.37.1 requirements for canonical manifests,
+roles or approvals. The [authority family](RELEASE_PLAN.md#authority-family-contract)
+requirements for canonical manifests,
 capacity accounting, placement, contention, audit storage and wire replay
 still need separate evidence. No multi-parent publication is supported.
 
@@ -272,7 +273,8 @@ wrong page root, writable parameters and old routing evidence. A descriptor
 field is a symbolic identifier, not a physical address. The model assumes
 publication and consumption ordering and an effective platform fence.
 It does not execute INIT/SIPI, validate CPU barriers, implement hotplug or
-enable live AP queues. Restart remains prohibited without v0.37.11 evidence.
+enable live AP queues. Restart remains prohibited pending
+v0.37.11 fencing and v0.37.13 live restart evidence.
 
 [ApParallel](../models/protocols/ApParallel.tla) exercises two launches in
 either arrival order. Both ticket holders eventually arrive. One run forces
@@ -303,6 +305,10 @@ sources and configurations as soon as the following candidate notes exist:
 | v0.37.8 | FabricQueue |
 | v0.37.9 | Revoke |
 | v0.37.11 | ApStartup |
+
+The v0.37.1 row remains the start of the entire authority family. The Rust
+work is split across v0.37.1 through v0.37.1.7; that split does not postpone
+any existing model check.
 
 This structural check does not replace execution. Rust trace refinement
 is a separate v0.37.12 gate.

@@ -147,6 +147,12 @@ prove that an external developer has a documented, reproducible path for:
 - Validating that the manifest requests no ambient authority.
 - Running or simulating the app path in QEMU or a host-side placeholder.
 
+A successful build is not a successful launch. Use the sealed boot index
+(v0.47.1.1), load plan (v0.47.2), spawn and teardown (v0.47.3 and v0.47.4)
+for native artifacts. Exercise the external template through the real shell
+in v0.51.0. Test the WASM template separately in v0.58.1. Neither path
+requires installing a package manager or a persistent object backend.
+
 ## Non-Goals
 
 - POSIX headers as the native development model.

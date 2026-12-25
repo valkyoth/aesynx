@@ -100,10 +100,16 @@ path must consume a checked proof that composes:
 - current object generation and revocation epoch;
 - address-space incarnation and ASID/PCID context.
 
-Permission reduction and unmap also create TLB obligations. A live mapper must
-not report success to callers until required local and remote invalidation
-acknowledgements have completed or the operation has failed closed into a
-documented quarantine/degraded state.
+Permission reduction and unmap also create TLB obligations. Report success
+only after recording all required local and remote invalidation
+acknowledgements. Missing evidence is a failure, even in a quarantined or
+degraded state. Preserve the caller result and keep the backing frames
+pinned until the separate drain and reuse conditions hold.
+
+The [release sequence](RELEASE_PLAN.md#execution-order) starts with fixed,
+pinned communication windows in v0.37.7.3. General mapping retirement needs
+v0.37.9 and v0.37.10. Exercise remote ownership transfer, link retirement
+and actual frame reuse together in v0.37.11.1.
 
 Backing-frame reclamation is a separate lifecycle from mutability sealing and
 authority revocation. The memory-object lifecycle should use independent axes:

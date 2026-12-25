@@ -454,7 +454,7 @@ Primary 1.0 backend:
 - Local APIC or simpler interrupt path depending on phase.
 - x86_64 page tables.
 - Ring 3 user mode.
-- Virtio PCI or virtio MMIO depending on chosen QEMU configuration.
+- Modern Virtio PCI on the reference x86_64 q35 machine.
 
 Future bootloader direction:
 
@@ -487,7 +487,8 @@ Architecture priority:
 
 1. Finish x86_64 QEMU as the reference implementation.
 2. Port to aarch64 QEMU `virt` with EL1, GICv3, generic timer, PSCI, TTBR/ASID
-   policy, and memory-attribute validation.
+   policy, and memory-attribute validation. Follow the preview with actual
+   secondary execution and EL0 service parity in v1.3.2 and v1.3.3.
 3. Port to RISC-V 64 QEMU `virt` with a reviewed SBI/M-mode boundary, S-mode
    kernel, Sv39, timer/IPI, PLIC/AIA roadmap, and PMP/Smepmp protection policy.
 4. Consider RISC-V 32 only after the fabric ABI, address-width abstractions,
@@ -599,7 +600,10 @@ No-IOMMU policy:
 
 - 1.0 QEMU may use trusted virtio/bootstrap drivers without full IOMMU.
 - The driver model must label this explicitly as trusted/degraded.
-- Untrusted driver service mode requires IOMMU or a safe emulation/bounce-buffer policy.
+- Without hardware isolation, an untrusted client can only submit bounded
+  requests to a trusted broker controlling a trusted device. No raw device
+  programming, descriptor addresses or direct DMA. Bounce buffers can limit
+  shared data but do not constrain the device's bus access.
 
 ## 6. Boot and Diagnostics
 
@@ -652,10 +656,10 @@ The generic kernel receives only `BootInfo`.
 debug output is redacted, and address access is limited to the boot
 initialization path.
 
-BootInfo normalization is the point where the QEMU boot config switches to
-KASLR enabled. A config or hardware boot path that leaves KASLR disabled after
-`KernelImageInfo` is populated is a release-blocking security exception unless
-the release notes justify it explicitly.
+Keep the Limine request distinct from verified placement. Receiving an
+address does not prove a relocatable image, an unpredictable slide or AP
+agreement. v0.44.6 owns the live PIE/KASLR evidence. Keep fixed and test
+profiles explicit and redact addresses in every profile.
 
 ### 6.3 Logging
 
@@ -826,9 +830,12 @@ Stage 4:
 
 ```text
 bits 0..31   index
-bits 32..55  generation
-bits 56..63  type tag
+bits 32..63  nonzero generation
 ```
+
+This is the table-local [CapId layout](../crates/aesynx-cap/src/id.rs).
+Keep any wire kind hint separate. Neither an encoded ID nor its generation
+establishes caller identity, table incarnation, object kind or liveness.
 
 ### 8.2 Capability Structure
 
@@ -957,15 +964,19 @@ Move-only grants use escrow semantics:
 ```text
 sender active
 -> sender frozen, receiver pending
--> receiver active, sender invalid
+-> committed: sender invalid, receiver pending
+-> receiver active only after live activation checks
 ```
 
-On abort:
+On a witnessed abort before commit:
 
 ```text
 sender frozen, receiver pending
--> sender active, receiver empty
+-> receiver empty, sender usable only if still authorized
 ```
+
+A committed move never restores the sender. Revocation between commit and
+activation can leave neither side usable. Missing evidence is not an abort.
 
 The escrow coordinator owns the frozen state and commit record; sender or
 receiver survival alone is not enough to recover the move. The commit
@@ -1134,21 +1145,18 @@ never authorize an unsafe downcast.
 
 ### 8.4 Revocation
 
-Revocation must have a first simple implementation and a long-term correct design.
-
-Early:
-
-- Mark capability entry revoked.
-- Generation mismatch prevents reuse.
-- Direct checks fail after revoke.
-
-Long-term:
-
-- Revocation epoch.
-- Derived-cap tree or revocation lists.
-- Cross-core invalidation messages.
-- Local capability cache flush.
-- Audit event.
+- A table edit retires local slots. A registry epoch invalidates subsequent
+  live resolutions for that object. Neither retracts work already admitted.
+  Keep emergency evidence independent of ordinary queue capacity.
+- v0.37.1 through v0.37.1.7 separate grant preparation, decision, activation
+  and retirement. Include outstanding old incarnations, even after an edge
+  detaches. Preserve the journal across coordinator replacement within a boot.
+- v0.37.9 separates prospective denial, strong completion and reuse. Record
+  participant evidence against the exact transaction. A timeout is not a
+  fence. Return the original failure on retry even if containment improves.
+- v0.37.10 and v0.37.11.1 exercise real translation retirement and cross-core
+  transfer. Do not reuse pages before users, operations, device access and
+  translations are drained and the old contents sanitized.
 
 ### 8.5 Tests
 
@@ -1310,14 +1318,17 @@ See [Storage Roadmap](storage-roadmap.md).
 
 ### 10.1 Message Model
 
+The sketch is internal, not a byte layout. v0.37.3 defines versioned,
+fixed-width frames with explicit byte order and presence fields. Never
+transmit Rust enum, padding, reference or `Option` layout. Validate a
+bounded owned snapshot before dispatch.
+
 ```rust
-#[repr(C)]
 pub struct Message {
     pub header: MessageHeader,
     pub payload: MessagePayload,
 }
 
-#[repr(C)]
 pub struct MessageHeader {
     src: CoreId,
     dst: CoreId,
@@ -1358,15 +1369,11 @@ Message kinds:
 
 ### 10.2 Queue Design
 
-Start with SPSC rings.
-
-```rust
-pub struct SpscRing<T, const N: usize> {
-    head: CachePadded<AtomicUsize>,
-    tail: CachePadded<AtomicUsize>,
-    buffer: [UnsafeCell<MaybeUninit<T>>; N],
-}
-```
+Use a single producer and consumer per direction. The producer owns payload
+and publication pages, the consumer owns acknowledgement and cursor pages.
+Map each side's pages read-only to the peer. Keep each cursor single-writer
+even across local interrupts. This is a trusted-peer protocol, not the
+mutable user-submission boundary of v0.45.1.
 
 Memory ordering:
 
@@ -1376,7 +1383,12 @@ producer release-stores tail
 consumer acquire-loads tail
 consumer reads payload
 consumer release-stores head
+producer acquire-loads head before scrubbing and reusing a slot
 ```
+
+A wakeup is a hint. Arm and recheck before sleeping, with a bounded fallback.
+Architecture-specific device and interrupt ordering is separate from atomic
+publication. A hardware EOI cannot substitute for a protocol acknowledgement.
 
 This must be correct on x86_64 and aarch64. Never rely on x86_64's stronger memory model.
 
@@ -1527,9 +1539,11 @@ The goal is a multikernel shape:
   no longer enough.
 - Fault-domain containment for restartable driver and service domains.
 
-Traditional shared-everything SMP is a compatibility step only. It must not
-become the default design for drivers, scheduling, heap growth, object
-registries, or revocation.
+Starting processors does not require an intermediate shared-everything
+kernel. Each mutable resource needs an owner and a transfer protocol. Share
+immutable code and explicitly mapped data, not implicitly writable registries.
+Privileged CPU drivers remain trusted; ownership is not hardware containment
+of arbitrary privileged faults.
 
 ### 12.1 Per-Core State
 
@@ -1558,29 +1572,23 @@ Core roles should start simple and become more explicit over time:
 
 ### 12.2 1.0 Multicore Scope
 
-The 1.0 QEMU release should support one of these two levels:
+Target a four-vCPU multikernel demonstration. Keep the one-vCPU path as
+the minimum QEMU profile and a deterministic comparison. It cannot establish
+any cross-core claim. The [release sequence](RELEASE_PLAN.md#execution-order)
+distinguishes four levels of evidence:
 
-Minimum acceptable:
-
-- Single-core kernel.
-- Per-core/AMP architecture is present.
-- IPC and scheduler abstractions do not block future multicore activation.
-- x86_64 SMP hardware bring-up is planned and partially implemented.
-
-Preferred:
-
-- QEMU boots multiple x86_64 cores.
-- Each core prints online.
-- Each core has local state.
-- Each core has an assigned role.
-- Core-to-core ping/pong works.
-- No global scheduler.
-- No global allocator or object-registry lock is required for the ping/pong
-  path.
-
-The release plan treats multicore bring-up as a major pre-1.0 milestone. The
-project can decide whether it is required for 1.0 based on complexity, but the
-architecture should remain AMP/multikernel-shaped either way.
+1. **Arrival (v0.37.0.12-13).** Each AP reports its own setup then parks.
+   No inference about scheduling or concurrent IPC.
+2. **Local execution (v0.37.7.1-4).** Bind core identities, private roots,
+   heaps, queues and timers. A released AP can run and idle without BSP
+   dispatch. Preallocate the bootstrap control path.
+3. **Live cooperation (v0.37.8 through v0.37.11.1).** Run a real concurrent
+   ping/pong, then transfer, fence and retire resources across owners.
+   Independent work does not require a global allocator or registry lock.
+4. **Service recovery (v0.48.1-3 and v0.62.0).** Show userspace monitors
+   coordinate without owning local enforcement. Stop one, observe unrelated
+   progress, refuse uncertain operations, rebind only after recovery.
+   This does not claim processor reset, live hotplug or hardware isolation.
 
 ### 12.3 Mature Fabric Requirements
 
@@ -1682,18 +1690,22 @@ The detailed userspace direction is captured in [Aesynx Userspace Vision](usersp
 
 ### 14.1 First User Process
 
-The first user process is `aesynx-init`.
+The first normal user process is `aesynx-init`. Earlier user entry runs
+only bounded fixtures. Define single-task ownership and test the switch
+path in v0.45.2-3, before first ring-3 entry. The general v0.52.0 bundle
+extends the initial sealed index rather than making init depend on a store
+that init itself must start.
 
 Boot flow:
 
 ```text
-kernel initializes core services
-kernel loads boot object bundle
-kernel creates user address space
-kernel maps aesynx-init
-kernel grants initial capabilities
-kernel enters user mode
-aesynx-init starts shell
+local CPU drivers initialize bounded bootstrap endpoints
+boot policy selects init from the sealed index (v0.47.1.1)
+stage its load plan, address space and exact grants (v0.47.2)
+commit one task and its teardown owner (v0.47.3-4)
+dispatch aesynx-init (v0.48.0)
+init starts per-core monitors, directory and supervised services (v0.48.1-3)
+init starts a separate shell with narrower grants (v0.50.0)
 ```
 
 Initial capabilities:
@@ -2002,10 +2014,12 @@ Failure states:
 2. Framebuffer from bootloader.
 3. Interrupt controller.
 4. Timer.
-5. PCI/virtio discovery.
-6. Virtio block.
-7. Virtio network.
-8. Virtio RNG.
+5. Q35 PCI discovery, MMIO and directed IRQ ownership.
+6. DMA pins, drain, reset and the common Virtio PCI transport (v0.41.2-3).
+7. Virtio RNG (not an early-boot dependency), then read-only block.
+8. Virtio serial, network and basic GPU scanout.
+9. Optional PS/2 local input and xHCI discovery, not full USB.
+10. Move a service behind the userspace monitor path (v0.48.3).
 
 For 1.0, the minimum useful hardware set is:
 
@@ -2034,7 +2048,10 @@ Stopping a driver:
 11. Kill or unload service.
 12. Mark stopped or unbound.
 
-This lifecycle is a major reason for the OS to exist.
+These are responsibilities, not proof that a device stopped. Follow the
+device-specific order in the [driver roadmap](driver-roadmap.md#security-rules).
+Mask admission before drain while preserving a bounded way to collect final
+completions. Withhold reuse and restart if DMA or interrupt evidence is absent.
 
 ## 16. Bytecode Plane
 
@@ -2210,6 +2227,12 @@ Examples:
 
 ### 17.4 AI Policy Interface
 
+This trait belongs to a host model or a confined service. Never call it
+synchronously from the scheduler. Run v0.61.0 in shadow mode. At v0.61.2
+accept only bounded, fresh proposals over an asynchronous endpoint. The CPU
+driver validates against its own current state and runs the deterministic
+policy without waiting for advice.
+
 ```rust
 pub trait PolicyEngine {
     type Input;
@@ -2249,7 +2272,7 @@ pub struct ScheduleAdvice {
 `Confidence` is a bounded newtype, so model or heuristic confidence values
 above the project maximum are rejected at construction.
 
-All kernel models use fixed-point integer math until there is a proven reason to do otherwise.
+Use fixed-point integer math in the initial evaluator. No model executes in ring 0.
 
 ### 17.5 Model Objects
 
@@ -2379,7 +2402,8 @@ the Rust-owned serial marker.
 
 ### 19.3 QEMU Serial Expectations
 
-Every release tag should have machine-checkable serial markers:
+Use machine-checkable markers only for paths exercised in that run. Model
+and documentation milestones need no invented boot evidence. Examples:
 
 ```text
 [TEST] boot=ok
@@ -2391,7 +2415,9 @@ Every release tag should have machine-checkable serial markers:
 
 ## 20. 1.0 Definition
 
-Aesynx 1.0 is the QEMU research OS release.
+Aesynx 1.0 targets QEMU. The [release definition](RELEASE_PLAN.md#v100---qemu-research-os-release)
+owns the precise deliverables; the summary below distinguishes the baseline
+from the live multicore demonstration.
 
 Minimum 1.0:
 
@@ -2409,7 +2435,8 @@ Minimum 1.0:
 - Runs at least one user-mode native process.
 - Starts native init.
 - Starts native shell.
-- Supports basic shell commands.
+- Runs native external commands with capability manifests, basic typed
+  pipelines and a text fallback renderer.
 - Provides RAM object graph and name index.
 - Has at least one boot object bundle.
 - Has structured telemetry.
@@ -2419,12 +2446,11 @@ Minimum 1.0:
 
 Preferred 1.0:
 
-- Multi-core QEMU boot.
-- Core-to-core ping/pong.
+- Four-core QEMU demonstration with independent dispatch, live grants,
+  user-domain monitors and recovery (section 12.2).
 - Virtio block.
 - Virtio network.
 - Virtio RNG.
-- Native shell external commands.
 - Bytecode verifier prototype.
 - Driver lifecycle prototype.
 - Trace export tool.
@@ -2435,7 +2461,7 @@ Explicitly not required for 1.0:
 - Bash.
 - Linux binary compatibility.
 - Desktop GUI.
-- GPU drivers.
+- Accelerated graphics or physical GPU drivers.
 - Wi-Fi/Bluetooth/audio.
 - Real hardware support.
 - Production security certification.

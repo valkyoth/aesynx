@@ -16,7 +16,8 @@ Kernel responsibilities:
 
 - Device discovery authority.
 - Capability grants for MMIO, port I/O, IRQs, DMA, firmware, and bus access.
-- IOMMU or bounce-buffer enforcement for DMA-capable devices.
+- IOMMU enforcement for direct external DMA, or a trusted broker that
+  retains exclusive control of a trusted device.
 - Driver service isolation, scheduling, restart, and revocation.
 - Driver package verification and policy admission.
 - Audit events for probe, bind, grant, crash, restart, update, and revoke.
@@ -127,18 +128,23 @@ Planned early order:
    diagnostic path, not the long-term serial service.
 2. Bootloader framebuffer wrapper: enough for early display metadata and simple
    output; not a GPU stack.
-3. PCI or virtio-mmio discovery, depending on the QEMU machine profile chosen
-   for the release.
-4. MMIO and IRQ capabilities.
-5. Virtio common transport and queue support.
+3. Modern Virtio PCI discovery on the x86_64 QEMU q35 profile.
+4. MMIO and directed IRQ capabilities, then DMA ownership, pins and reset
+   (v0.41.2) before the device can access memory.
+5. Virtio PCI negotiation and queue lifecycle (v0.41.3).
 6. `virtio-rng` for entropy service work.
-7. `virtio-blk` for the first QEMU persistence path.
+7. `virtio-blk` for read-only QEMU media first; persistence follows in v1.1.
 8. `virtio-serial` for a non-legacy virtual serial service channel separate
    from bootstrap COM1 logs.
 9. `virtio-net` for the first QEMU networking path.
 10. `virtio-gpu` for a basic QEMU display resource and scanout path.
 11. Optional PS/2 keyboard/mouse for local QEMU input before the USB stack.
 12. xHCI discovery, then USB HID, USB mass storage, and USB serial classes.
+
+The initial adapters run in the trusted QEMU profile. In v0.48.3 move a
+service endpoint into a supervised user domain and retire its bootstrap
+owner. The transport broker still controls the device. v1.2 addresses
+hardware isolation; a successful service restart is not that evidence.
 
 Explicit non-goals for the first QEMU driver wave:
 
@@ -230,7 +236,7 @@ device = "0x8125"
 pci_config = ["device-only"]
 mmio = ["bar0"]
 irq = ["device"]
-dma = { required = true, isolation = "iommu-or-bounce-buffer" }
+dma = { required = true, isolation = "iommu" }
 network_class = true
 firmware = []
 
@@ -278,8 +284,10 @@ AMD GPU                         amd-gpu                   vendor/official
 - No third-party driver may require editing kernel source.
 - No driver receives raw physical memory.
 - No driver receives all devices, all IRQs, or unrestricted PCI config access.
-- DMA-capable external drivers require IOMMU enforcement or a documented
-  bounce-buffer fallback.
+- External drivers controlling DMA require enforced device isolation.
+  Without it, admit only clients of a trusted broker and trusted device.
+  Never delegate device programming through that interface. Bounce buffers
+  limit what the broker shares; they cannot fence a device.
 - Driver packages must be signed and track-scoped.
 - Driver package names are not security identity; hashes, signatures, hardware
   IDs, and policy are.
