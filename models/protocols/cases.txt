@@ -1,0 +1,51 @@
+# Module Configuration [ExpectedViolation [action]]
+Grant GrantHealthy
+Grant Grant
+Grant GrantPremature CommitBeforeUse
+
+FabricQueue FabricQueue
+FabricQueue QueueEarlyRead PublicationBeforeRead
+FabricQueue QueueEarlyScrub AckBeforeScrub
+FabricQueue QueueDirtyCancel CancelClearsDraft
+FabricQueue QueueStaleGeneration SlotIntegrity
+
+Revoke RevokeHealthy
+Revoke Revoke
+Revoke RevokeCachedProof NoLateStart action
+Revoke RevokeFreezeOnly StrongDrained
+Revoke RevokeTimeout TimeoutIsFailure
+Revoke RevokeForget StableDecision action
+# The stronger guarantee must not hold for a prospective return.
+Revoke RevokeProspective ProspectiveOverclaim action
+
+EdgeCreate EdgeHealthy
+EdgeCreate EdgeCreate
+EdgeCreate EdgeSecondParent SingleParent
+EdgeCreate EdgeStaleCertificate NoOrphan
+EdgeCreate EdgeRecoverPermit CommitRequiresPermit action
+
+EdgeLifecycle EdgePromotion
+EdgeLifecycle EdgeLifecycle
+EdgeLifecycle EdgeWiden NoAmplification
+EdgeLifecycle EdgeIgnoreFreeze NoEscape action
+EdgeLifecycle EdgeFollowOrigin IndependentRoot
+EdgeLifecycle EdgeSkipChild CompleteCascade
+
+EdgeRecovery EdgeRecovery
+EdgeRecovery EdgeCleanup
+EdgeRecovery EdgeTimeoutLoss LossRequiresFences
+EdgeRecovery EdgeReplay NoReplay
+EdgeRecovery EdgeEarlyReuse SafeReuse
+
+ApStartup ApHealthy
+ApStartup ApAfterTimeout
+ApStartup ApStartup
+ApStartup ApDuplicate UniqueHardware
+ApStartup ApLate Permanent action
+ApStartup ApRetry Permanent action
+ApStartup ApUnfenced ReuseFenced
+ApStartup ApStale BoundArrival
+ApStartup ApSnapshot BoundArrival
+ApStartup ApDescriptor BoundArrival
+ApStartup ApWritable Sealed
+ApStartup ApReplay CurrentRoute

@@ -6,14 +6,16 @@ lands.
 
 ## Current Candidate
 
+- [v0.37.0.1 - Protocol Specification Gate](v0.37.0.1-rc.md)
+
+## History
+
 - [v0.37.0 - Capability Grant Over IPC](v0.37.0-rc.md)
 - [v0.36.0 - Core-to-Core Ping/Pong](v0.36.0-rc.md)
 - [v0.35.5 - AP Startup Dispatch Token](v0.35.5-rc.md)
 - [v0.35.4 - Multi-Domain Hardening Blockers](v0.35.4-rc.md)
 - [v0.35.3 - AP Startup State Table](v0.35.3-rc.md)
 - [v0.35.2 - AP Startup Preflight](v0.35.2-rc.md)
-
-## History
 
 - [v0.35.1 - AP Startup Evidence Contract](v0.35.1-rc.md)
 - [v0.35.0 - QEMU Multicore Topology Baseline](v0.35.0-rc.md)

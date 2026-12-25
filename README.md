@@ -48,7 +48,9 @@ Aesynx is licensed under the European Union Public Licence 1.2.
 
 ## What Works Today
 
-`v0.37.0` is the current capability grant over IPC candidate.
+`v0.37.0.1` is the current protocol specification candidate. The new checks
+run on the host. They model grants, fabric queues, revocation, derived objects
+and AP startup without enabling secondary CPU execution.
 
 Current boot path:
 
@@ -204,7 +206,8 @@ Fuzz and property gates:
 | AP startup state table | Tagged | `v0.35.3`; xtask launches QEMU with `-smp 4`, manifests record `qemu_smp_cpus=4`, and `aesynx-core` now requires owner-issued `CoreStartupTicket` plus matching `CoreStartupArrival` evidence before a staged core can become hardware-online. AP launch resources are owner-scoped, staged-only, stack/watchdog checked, descriptor-table readiness is explicit, and topology mutation validates the joint hardware/assignment/local-state table before and after state changes. QEMU reports `state_table_ok=true`, `startup_evidence_ok=true`, `ap_preflight_ok=true`, and `ap_execution_blocked_ok=true` before `[TEST] multicore-topology=ok`. |
 | Multi-domain hardening blockers | Tagged | `v0.35.4`; x86_64 CPU hardening now models CPUID-gated IBRS/IBPB, STIBP, SSBD, and `ARCH_CAPABILITIES`, admits `IA32_SPEC_CTRL` plus `IA32_PRED_CMD`, requests supported SPEC_CTRL bits, issues IBPB when available, verifies read-back state, and reports only redacted booleans in QEMU evidence. Pentest fixes also made the IRQ proof linear and smoke-policy gated, removed equality from hash/signature-bearing AI manifests, restored non-online quarantine semantics, split heap accounting-overflow telemetry from free-list corruption telemetry, cached per-class slab-page bounds for free-list scans, and hardened manifest field validation. |
 | Core-to-core ping/pong | Tagged | `v0.36.0`; no_std `aesynx-ipc` models pairwise SPSC fabric links, kernel-stamped Ping/Pong messages, monotonic sequence numbers, route validation, Pong-to-Ping correlation, release/acquire ordering evidence, and fail-closed bidirectional backpressure. QEMU requires `ipc-pingpong ping_seq=`, `ipc_backpressure_ok=true`, `ipc_release_acquire_ok=true`, `ipc_pairwise_route_ok=true`, and `[TEST] ipc-pingpong=ok` after the multicore topology smoke. |
-| Capability grant over IPC | Active candidate | `v0.37.0`; sender tables can grant into receiver capability tables with audited receiver `CapId` allocation, the kernel smoke sends the receiver cap over a stamped `GrantCap` IPC message, rejects receiver WRITE and sender missing-GRANT escalation, sends a `RevokeCap` notification, and proves object-registry epoch revocation invalidates the receiver table before `[TEST] cap-ipc=ok`. |
+| Capability grant over IPC | Tagged | `v0.37.0`; sender tables can grant into receiver capability tables with audited receiver `CapId` allocation, the kernel smoke sends the receiver cap over a stamped `GrantCap` IPC message, rejects receiver WRITE and sender missing-GRANT escalation, sends a `RevokeCap` notification, and proves object-registry epoch revocation invalidates the receiver table before `[TEST] cap-ipc=ok`. |
+| Protocol specifications | Active candidate | `v0.37.0.1`; [host-only TLA+ models](docs/protocol-models.md) and checks for required release evidence. |
 | Memory model | Model active | Page flags make writable+executable and user-global mappings unrepresentable; long-term memory should become object-native, purpose-tagged, capability-scoped, and snapshot-aware. |
 | OS world model | Planned | Kernel-stamped facts should feed a native world service so Aesynx can explain boot, memory, packages, drivers, capabilities, snapshots, and policy decisions without putting a database in ring 0. |
 | IPC model | Model active | Kernel-stamped message headers, caller requests, and bounded inline payloads. |
@@ -242,7 +245,6 @@ Fuzz and property gates:
 
 | Area | Status | Target |
 | --- | --- | --- |
-| Protocol specifications | In progress | [Host-only models](docs/protocol-models.md) for grants, fabric queues, revocation and derived objects in v0.37.0.1. |
 | Real arch mechanisms | Planned | Core identity, timestamp, production page tables, and CPU setup. |
 | Capability services | Planned | Concrete revocation epoch store, audit backend, object registry, and authenticated call paths. |
 | Native userspace | Planned | `aesh`, structured pipelines, WASM components, and capability-scoped command execution. |
@@ -317,7 +319,7 @@ cargo xtask build-kernel --custom-target-probe
 After a pentest report is completed for a tag:
 
 ```bash
-cargo xtask release-ready v0.37.0
+cargo xtask release-ready v0.37.0.1
 ```
 
 ## Security Posture
@@ -353,7 +355,7 @@ pentest report in `security/pentest/<tag>.md`.
 - [Telemetry Event Schema](docs/telemetry-event-schema.md)
 - [v0.35.3 Release Candidate Notes](docs/releases/v0.35.3-rc.md)
 - [v0.35.4 Release Candidate Notes](docs/releases/v0.35.4-rc.md)
-- [v0.37.0 Release Candidate Notes](docs/releases/v0.37.0-rc.md)
+- [v0.37.0.1 Release Candidate Notes](docs/releases/v0.37.0.1-rc.md)
 - [v0.36.0 Release Candidate Notes](docs/releases/v0.36.0-rc.md)
 - [Bootloader Roadmap](docs/bootloader-roadmap.md)
 - [Storage Roadmap](docs/storage-roadmap.md)

@@ -11,6 +11,10 @@ echo "checks: release candidate consistency"
 scripts/validate-release-candidate-tests.sh
 scripts/validate-release-candidate-consistency.sh
 
+echo "checks: protocol release coverage"
+sh scripts/validate-protocol-models-tests.sh
+sh scripts/validate-protocol-models.sh
+
 echo "checks: documentation links"
 perl scripts/check-doc-links.pl
 

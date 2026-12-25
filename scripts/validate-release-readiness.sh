@@ -42,6 +42,10 @@ if ! grep -Fxq "# Aesynx $tag Release Candidate Notes" "$release_notes"; then
     exit 1
 fi
 
+case "$tag" in
+    v0.37.*) sh "$(dirname "$0")/validate-protocol-models.sh" ;;
+esac
+
 if [ -f Cargo.toml ] && ! grep -q '^members = \[\]$' Cargo.toml; then
     if [ ! -s sbom/aesynx.spdx.json ]; then
         echo "release readiness: missing generated SBOM: sbom/aesynx.spdx.json" >&2

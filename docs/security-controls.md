@@ -9,6 +9,7 @@ claim that the controls are implemented today.
 | --- | --- | --- | --- |
 | Project naming | Single project name, no retired names | Active | `scripts/validate-security-policy.sh` |
 | Dependency policy | License, source, advisory, and duplicate-version checks | Configured | `deny.toml` |
+| Protocol specifications | Bounded host models and named counterexamples for grants, queues, revocation, derived objects and AP startup | Active in CI, not hardware enforcement | [Model assumptions](protocol-models.md), `scripts/check-protocols.sh`, `scripts/validate-protocol-models.sh` |
 | Security reporting | Private-first vulnerability process | Configured | `SECURITY.md` |
 | Unsafe code | Unsafe confined to documented boundaries; new unsafe-bearing files and unsafe blocks without local `SAFETY:` comments block the security gate | Active and enforced | `docs/unsafe-policy.md`, `scripts/validate-security-policy.sh`, `crates/aesynx-arch-x86_64/src/port.rs`, `crates/aesynx-kernel/src/limine.rs`, `crates/aesynx-kernel/src/limine/abi.rs` |
 | Kernel engineering | `no_std`, internal primitives, minimal unsafe, external dependency exceptions, `forbid` workspace lint gates for critical clippy checks, `#![forbid(unsafe_code)]` in unsafe-free crate roots, and documented `deny` plus narrow local unsafe exceptions only where hardware boundaries require them | Configured | `Cargo.toml`, `docs/kernel-engineering-policy.md`, `docs/unsafe-policy.md`, `scripts/validate-kernel-policy.sh` |

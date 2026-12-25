@@ -233,5 +233,21 @@ enable live AP queues. Restart remains prohibited without v0.37.11 evidence.
 
 ## Release boundary
 
-The specification gate checks bounded designs. Rust trace refinement is a
-separate v0.37.12 gate.
+[cases.txt](../models/protocols/cases.txt) lists the module, configuration
+and, for negative controls, the expected property name and optional
+`action` category. CI runs these exact cases. A tool failure or a different
+counterexample is not a pass.
+
+The release validator requires positive and negative cases and nonempty
+sources and configurations as soon as the following candidate notes exist:
+
+| Candidate | Required modules |
+| --- | --- |
+| v0.37.0.1 | All seven modules below |
+| v0.37.1 | Grant, EdgeCreate, EdgeLifecycle, EdgeRecovery |
+| v0.37.8 | FabricQueue |
+| v0.37.9 | Revoke |
+| v0.37.11 | ApStartup |
+
+This structural check does not replace execution. Rust trace refinement
+is a separate v0.37.12 gate.
