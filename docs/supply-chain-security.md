@@ -23,10 +23,16 @@ Baseline:
 
 ```bash
 scripts/checks.sh
+scripts/check-protocols.sh
 cargo deny check
 cargo audit
 scripts/generate-sbom.sh
 ```
+
+The [protocol checker](protocol-models.md) is a host-only test tool. The
+script verifies the TLA+ tools JAR against its pinned SHA-256 on every run,
+including cache hits. Review the upstream release and checksum together
+before updating the pin. Neither Java nor TLC ships in the kernel image.
 
 Active and future release gates:
 

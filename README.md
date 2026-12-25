@@ -242,6 +242,7 @@ Fuzz and property gates:
 
 | Area | Status | Target |
 | --- | --- | --- |
+| Protocol specifications | In progress | [Transactional copy and move grants](docs/protocol-models.md) are the first host-only model for v0.37.0.1. |
 | Real arch mechanisms | Planned | Core identity, timestamp, production page tables, and CPU setup. |
 | Capability services | Planned | Concrete revocation epoch store, audit backend, object registry, and authenticated call paths. |
 | Native userspace | Planned | `aesh`, structured pipelines, WASM components, and capability-scoped command execution. |
@@ -251,10 +252,12 @@ Fuzz and property gates:
 
 ## Local Checks
 
-Run the full repository gate:
+Run the repository and protocol checks (the latter needs Java and downloads
+the checksum-pinned TLC checker on first use):
 
 ```bash
 scripts/checks.sh
+scripts/check-protocols.sh
 ```
 
 Generate the source SBOM:

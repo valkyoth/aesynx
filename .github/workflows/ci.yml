@@ -58,6 +58,9 @@ jobs:
       - name: Run local check gate
         run: scripts/checks.sh
 
+      - name: Check protocol specifications
+        run: scripts/check-protocols.sh
+
       - name: Generate SBOM
         run: scripts/generate-sbom.sh
 
