@@ -10,6 +10,8 @@ FabricQueue QueueDirtyCancel CancelClearsDraft
 FabricQueue QueueStaleGeneration SlotIntegrity
 
 Revoke RevokeHealthy
+Revoke RevokeResponsive
+Revoke RevokeOutage
 Revoke RevokeRecovery
 Revoke Revoke
 Revoke RevokeCachedProof NoLateStart action
@@ -34,6 +36,7 @@ EdgeLifecycle EdgeIgnoreFreeze NoEscape action
 EdgeLifecycle EdgeFollowOrigin IndependentRoot
 EdgeLifecycle EdgeSkipChild CompleteCascade
 EdgeLifecycle EdgeNoLocalFence FenceBeforeRetire action
+EdgeLifecycle EdgeKeepUsable FenceBeforeRetire action
 
 EdgeRecovery EdgeRecovery
 EdgeRecovery EdgeCleanup
@@ -55,5 +58,7 @@ ApStartup ApWritable Sealed
 ApStartup ApReplay CurrentRoute
 
 ApParallel ApParallel
+ApParallel ApEarlyArrival
+ApParallel ApSplitMembership
 ApParallel ApGlobalGeneration Independent
 ApParallel ApIgnoreMembership NoStaleLaunch

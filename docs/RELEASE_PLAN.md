@@ -4175,6 +4175,11 @@ Deliverables:
 - TLA+ or Quint model for prospective revoke, strong revoke linearization,
   coordinator death, participant timeout, and recovery before strong revocation
   can guard live shared mappings or DMA.
+- Distinct Rust caller results: `Revoked` for the requested class,
+  `FailedContained` for an already fenced failure, and `FailedUncontained`
+  when the caller must be notified while isolation is still uncertain. Persist
+  the first reply across coordinator recovery. Track subsequent containment
+  separately; require full drain evidence before resource reuse.
 - Two documented revoke classes:
   - Prospective revoke: no operation beginning after the revoke linearization
     point may succeed.
@@ -4336,6 +4341,10 @@ Verification:
   timeout. Until all required execution paths are fenced, existing leases may
   still initiate work. Do not report containment, infer drain or recycle
   resources from timeout alone. Remain quarantined or halt without evidence.
+- Replay the permanent outage and late recovery traces from Revoke.tla.
+  With a functioning coordinator but no peer response or isolation, the
+  caller must receive failure. Later containment must not change that result,
+  fabricate acknowledgements or discharge pending work.
 - Coordinator-death tests prove pending strong-revoke transactions recover,
   abort, or quarantine according to a bounded rule.
 - Tests prove quarantine of a dead participant is sufficient to complete strong
@@ -4491,6 +4500,9 @@ Verification:
 - Host tests cover stale late-arrival rejection, duplicate APIC ID rejection,
   restart incarnation changes, topology snapshot mismatch rejection, and
   bootstrap-parameter seal/zero policy.
+- Replay an arrival before the second AP is staged, then a separate case
+  with two tickets issued before membership changes between arrivals. Reject
+  the outstanding stale ticket without rewriting the earlier admission.
 - Host tests prove startup evidence cannot be reused with a different CR3,
   trampoline, parameter page, stack, INIT/SIPI generation, APIC identity,
   arrival doorbell, or timer/calibration contract.

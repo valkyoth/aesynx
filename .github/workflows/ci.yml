@@ -63,6 +63,10 @@ jobs:
           AESYNX_TOOL_MIRROR: ${{ vars.AESYNX_TOOL_MIRROR }}
         run: scripts/check-protocols.sh
 
+      - name: Check protocol tool mirror (advisory)
+        continue-on-error: true
+        run: sh scripts/check-protocol-mirror-tests.sh
+
       - name: Generate SBOM
         run: scripts/generate-sbom.sh
 

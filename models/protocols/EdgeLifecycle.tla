@@ -14,9 +14,9 @@ Descendants(n) == CASE n = "source" -> Nodes
                     [] n = "leaf" -> {"leaf"}
 
 VARIABLES request, approvals, owner, decision, attached, root, provenance,
-          target, todo, retired, revocation
+          target, todo, retired, revocation, usable
 vars == <<request, approvals, owner, decision, attached, root, provenance,
-          target, todo, retired, revocation>>
+          target, todo, retired, revocation, usable>>
 
 Init ==
     /\ request \in {{"read", "write", "grant"}, {"inspect"}, {"grant"}}
@@ -24,6 +24,7 @@ Init ==
     /\ owner = "original" /\ decision = "prepared" /\ attached = TRUE
     /\ root = {} /\ provenance = {}
     /\ target \in Nodes /\ todo = {} /\ retired = {} /\ revocation = "idle"
+    /\ usable = Nodes
 
 \* The parent journal serializes promotion against admission of a revoke
 \* for this path. Admission closes promotion, not remote execution.
@@ -39,25 +40,26 @@ Promote ==
     /\ decision' = "committed" /\ attached' = FALSE
     /\ root' = IF Fault = "widen" THEN request ELSE Allowed(request)
     /\ provenance' = {Origin}
+    /\ usable' = usable \ {"leaf"}
     /\ UNCHANGED <<request, approvals, owner, target, todo, retired, revocation>>
 
 Abort ==
     /\ decision = "prepared" /\ owner # "down"
     /\ decision' = "aborted"
     /\ UNCHANGED <<request, approvals, owner, attached, root, provenance,
-                   target, todo, retired, revocation>>
+                   target, todo, retired, revocation, usable>>
 
 \* Either side can withdraw approval between reservation and commit.
 Withdraw(p) ==
     /\ decision = "prepared" /\ p \in approvals
     /\ approvals' = approvals \ {p}
     /\ UNCHANGED <<request, owner, decision, attached, root, provenance,
-                   target, todo, retired, revocation>>
+                   target, todo, retired, revocation, usable>>
 
 ChangeOwner(before, after) ==
     /\ owner = before /\ owner' = after
     /\ UNCHANGED <<request, approvals, decision, attached, root, provenance,
-                   target, todo, retired, revocation>>
+                   target, todo, retired, revocation, usable>>
 
 \* Only the parent owner can admit the request. Each owner's local fence
 \* and the corresponding retirement acknowledgement are later steps.
@@ -65,13 +67,14 @@ RequestFreeze ==
     /\ revocation = "idle" /\ owner # "down"
     /\ revocation' = "requested" /\ todo' = Affected
     /\ UNCHANGED <<request, approvals, owner, decision, attached, root,
-                   provenance, target, retired>>
+                   provenance, target, retired, usable>>
 
 NextNode == IF "source" \in todo THEN "source"
             ELSE IF "parent" \in todo THEN "parent" ELSE "leaf"
 FenceNext ==
     /\ revocation = "requested" /\ todo # {}
     /\ revocation' = "fenced"
+    /\ usable' = IF Fault = "keepUsable" THEN usable ELSE usable \ {NextNode}
     /\ UNCHANGED <<request, approvals, owner, decision, attached, root,
                    provenance, target, todo, retired>>
 
@@ -82,14 +85,14 @@ Retire ==
     /\ retired' = retired \cup {NextNode} /\ todo' = todo \ {NextNode}
     /\ root' = IF Fault = "followOrigin" /\ NextNode = "parent" THEN {} ELSE root
     /\ UNCHANGED <<request, approvals, owner, decision, attached, provenance,
-                   target>>
+                   target, usable>>
 
 Finish ==
     /\ revocation = "requested" /\ owner # "down"
     /\ (todo = {} \/ Fault = "skipChild")
     /\ revocation' = "done"
     /\ UNCHANGED <<request, approvals, owner, decision, attached, root,
-                   provenance, target, todo, retired>>
+                   provenance, target, todo, retired, usable>>
 
 Done == revocation = "done" /\ decision # "prepared" /\ owner # "down"
 Forward == Promote \/ Abort \/ RequestFreeze \/ FenceNext \/ Retire \/ Finish
@@ -114,7 +117,12 @@ NoEscape == [][(decision # "committed" /\ decision' = "committed") =>
 ImmutableOrigin == [][provenance \subseteq provenance']_vars
 StableDecision == [][decision # "prepared" => decision' = decision]_vars
 CompleteCascade == revocation = "done" => (todo = {} /\ retired = Affected)
-FenceBeforeRetire == [][retired' # retired => revocation = "fenced"]_vars
+FenceBeforeRetire == [][((retired' \ retired) \cap usable) = {}]_vars
+AccessScope ==
+    LET original == IF attached THEN Nodes ELSE Nodes \ {"leaf"}
+    IN /\ retired \cap usable = {}
+       /\ (original \ Affected) \subseteq usable
+       /\ (revocation = "done" => usable = original \ Affected)
 IndependentRoot == decision = "committed" => root # {}
 Terminates == <>Done
 Succeeds == <>(Done /\ root = Allowed(request) /\ retired = {"source", "parent"})
