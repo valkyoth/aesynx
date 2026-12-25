@@ -1,5 +1,5 @@
 use core::alloc::Layout;
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 
 #[cfg(feature = "smp")]
 compile_error!(
@@ -8,14 +8,11 @@ compile_error!(
 );
 
 use super::backing::kernel_heap_start;
-use super::free_list::{
-    FREE_LIST_EMPTY, decode_offset, decode_valid_offset, encode_offset, read_free_next,
-    write_free_next, zero_heap_bytes,
-};
+use super::free_list::{SlabSlots, zero_heap_bytes};
 use super::layout::{
     KERNEL_HEAP_BYTES, KERNEL_HEAP_PAGE_SIZE, KERNEL_HEAP_PAGES, PAGE_FREE, PAGE_LARGE_HEAD,
-    PAGE_LARGE_TAIL, PAGE_SLAB_BASE, SLAB_CLASS_COUNT, SLAB_CLASSES, class_for_layout,
-    page_count_for_len, pages_for_size,
+    PAGE_LARGE_TAIL, PAGE_SLAB_BASE, SLAB_CLASS_COUNT, class_for_layout, page_count_for_len,
+    pages_for_size,
 };
 use super::stats::{KernelHeapError, KernelHeapStats};
 
@@ -28,11 +25,11 @@ pub struct KernelHeapAllocator {
     pub(super) total_pages: AtomicUsize,
     pub(super) state: AtomicUsize,
     pub(super) locked: AtomicBool,
-    pub(super) free_heads: [AtomicUsize; SLAB_CLASS_COUNT],
+    pub(super) partial_pages: [AtomicU64; SLAB_CLASS_COUNT],
     pub(super) page_state: [AtomicUsize; KERNEL_HEAP_PAGES],
     pub(super) run_pages: [AtomicUsize; KERNEL_HEAP_PAGES],
     pub(super) page_live_blocks: [AtomicUsize; KERNEL_HEAP_PAGES],
-    pub(super) slab_pages_by_class: [AtomicUsize; SLAB_CLASS_COUNT],
+    pub(super) slab_slots: [SlabSlots; KERNEL_HEAP_PAGES],
     pub(super) allocated_bytes: AtomicUsize,
     pub(super) peak_allocated_bytes: AtomicUsize,
     pub(super) slab_allocations: AtomicUsize,
@@ -51,11 +48,11 @@ impl KernelHeapAllocator {
             total_pages: AtomicUsize::new(0),
             state: AtomicUsize::new(HEAP_UNINITIALIZED),
             locked: AtomicBool::new(false),
-            free_heads: [const { AtomicUsize::new(FREE_LIST_EMPTY) }; SLAB_CLASS_COUNT],
+            partial_pages: [const { AtomicU64::new(0) }; SLAB_CLASS_COUNT],
             page_state: [const { AtomicUsize::new(PAGE_FREE) }; KERNEL_HEAP_PAGES],
             run_pages: [const { AtomicUsize::new(0) }; KERNEL_HEAP_PAGES],
             page_live_blocks: [const { AtomicUsize::new(0) }; KERNEL_HEAP_PAGES],
-            slab_pages_by_class: [const { AtomicUsize::new(0) }; SLAB_CLASS_COUNT],
+            slab_slots: [const { SlabSlots::new() }; KERNEL_HEAP_PAGES],
             allocated_bytes: AtomicUsize::new(0),
             peak_allocated_bytes: AtomicUsize::new(0),
             slab_allocations: AtomicUsize::new(0),
@@ -153,7 +150,12 @@ impl KernelHeapAllocator {
 
         let _guard = self.lock()?;
         if let Some(class) = class_for_layout(layout.size(), layout.align()) {
-            self.allocate_slab_locked(class)
+            let result = self.allocate_slab_locked(class);
+            if matches!(result, Err(KernelHeapError::CorruptFreeList)) {
+                self.corrupt_free_list_detected
+                    .fetch_add(1, Ordering::AcqRel);
+            }
+            result
         } else {
             self.allocate_pages_locked(layout)
         }
@@ -206,56 +208,6 @@ impl KernelHeapAllocator {
         }
     }
 
-    fn allocate_slab_locked(&self, class: usize) -> Result<*mut u8, KernelHeapError> {
-        if self.free_heads[class].load(Ordering::Acquire) == FREE_LIST_EMPTY {
-            self.populate_slab_page_locked(class)?;
-        }
-
-        let head = self.free_heads[class].load(Ordering::Acquire);
-        if head == FREE_LIST_EMPTY {
-            return Err(KernelHeapError::OutOfMemory);
-        }
-        let total_bytes = self.total_pages.load(Ordering::Acquire) * KERNEL_HEAP_PAGE_SIZE;
-        let block_size = SLAB_CLASSES[class];
-        let Some(offset) = decode_valid_offset(head, total_bytes, block_size) else {
-            self.corrupt_free_list_detected
-                .fetch_add(1, Ordering::AcqRel);
-            return Err(KernelHeapError::CorruptFreeList);
-        };
-        let ptr = self.ptr_for_offset(offset);
-        let next = read_free_next(ptr);
-        self.free_heads[class].store(next, Ordering::Release);
-        let page = offset / KERNEL_HEAP_PAGE_SIZE;
-        self.page_live_blocks[page].fetch_add(1, Ordering::AcqRel);
-        zero_heap_bytes(ptr, block_size);
-        self.record_allocation(block_size);
-        self.slab_allocations.fetch_add(1, Ordering::AcqRel);
-        Ok(ptr)
-    }
-
-    fn populate_slab_page_locked(&self, class: usize) -> Result<(), KernelHeapError> {
-        let page = self.find_free_page_locked()?;
-        self.page_state[page].store(PAGE_SLAB_BASE + class, Ordering::Release);
-        self.slab_pages_by_class[class].fetch_add(1, Ordering::AcqRel);
-        self.page_live_blocks[page].store(0, Ordering::Release);
-        let block_size = SLAB_CLASSES[class];
-        let page_offset = page * KERNEL_HEAP_PAGE_SIZE;
-        let blocks = KERNEL_HEAP_PAGE_SIZE / block_size;
-        let mut block = 0usize;
-        while block < blocks {
-            let offset = page_offset + (block * block_size);
-            let next = if block + 1 < blocks {
-                encode_offset(offset + block_size)
-            } else {
-                FREE_LIST_EMPTY
-            };
-            write_free_next(self.ptr_for_offset(offset), next);
-            block += 1;
-        }
-        self.free_heads[class].store(encode_offset(page_offset), Ordering::Release);
-        Ok(())
-    }
-
     fn allocate_pages_locked(&self, layout: Layout) -> Result<*mut u8, KernelHeapError> {
         let pages = pages_for_size(layout.size()).ok_or(KernelHeapError::InvalidLayout)?;
         let start_page = self.find_free_run_locked(pages)?;
@@ -273,46 +225,6 @@ impl KernelHeapAllocator {
         Ok(ptr)
     }
 
-    fn deallocate_slab_locked(
-        &self,
-        offset: usize,
-        page: usize,
-        state: usize,
-        layout: Layout,
-    ) -> Result<(), KernelHeapError> {
-        let class = state - PAGE_SLAB_BASE;
-        if class >= SLAB_CLASS_COUNT {
-            return Err(KernelHeapError::InvalidFree);
-        }
-        let block_size = SLAB_CLASSES[class];
-        if class_for_layout(layout.size(), layout.align()) != Some(class)
-            || !(offset % KERNEL_HEAP_PAGE_SIZE).is_multiple_of(block_size)
-        {
-            return Err(KernelHeapError::InvalidFree);
-        }
-        if self.free_list_contains(class, offset)? {
-            self.double_free_detected.fetch_add(1, Ordering::AcqRel);
-            return Err(KernelHeapError::DoubleFree);
-        }
-
-        let live_blocks = self.page_live_blocks[page].load(Ordering::Acquire);
-        if live_blocks == 0 {
-            return Err(KernelHeapError::InvalidFree);
-        }
-
-        let ptr = self.ptr_for_offset(offset);
-        zero_heap_bytes(ptr, block_size);
-        let head = self.free_heads[class].load(Ordering::Acquire);
-        write_free_next(ptr, head);
-        self.free_heads[class].store(encode_offset(offset), Ordering::Release);
-        self.page_live_blocks[page].store(live_blocks - 1, Ordering::Release);
-        self.record_free(block_size);
-        if live_blocks == 1 {
-            self.reclaim_slab_page_locked(class, page)?;
-        }
-        Ok(())
-    }
-
     fn deallocate_pages_locked(
         &self,
         offset: usize,
@@ -324,10 +236,17 @@ impl KernelHeapAllocator {
             return Err(KernelHeapError::InvalidFree);
         }
         let pages = self.run_pages[page].load(Ordering::Acquire);
-        if pages == 0 || page + pages > self.total_pages.load(Ordering::Acquire) {
+        let total = self.total_pages.load(Ordering::Acquire);
+        if pages == 0 || page >= total || pages > total - page {
             return Err(KernelHeapError::InvalidFree);
         }
-        if layout.align() > KERNEL_HEAP_PAGE_SIZE || pages_for_size(layout.size()) != Some(pages) {
+        if layout.align() > KERNEL_HEAP_PAGE_SIZE
+            || class_for_layout(layout.size(), layout.align()).is_some()
+            || pages_for_size(layout.size()) != Some(pages)
+            || self.page_state[page + 1..page + pages]
+                .iter()
+                .any(|entry| entry.load(Ordering::Acquire) != PAGE_LARGE_TAIL)
+        {
             return Err(KernelHeapError::InvalidFree);
         }
 
@@ -343,52 +262,6 @@ impl KernelHeapAllocator {
             cursor += 1;
         }
         self.record_free(pages * KERNEL_HEAP_PAGE_SIZE);
-        Ok(())
-    }
-
-    fn reclaim_slab_page_locked(&self, class: usize, page: usize) -> Result<(), KernelHeapError> {
-        let page_offset = page * KERNEL_HEAP_PAGE_SIZE;
-        let page_end = page_offset + KERNEL_HEAP_PAGE_SIZE;
-        self.validate_free_list_locked(class)?;
-
-        let mut old_head = self.free_heads[class].load(Ordering::Acquire);
-        let mut new_head = FREE_LIST_EMPTY;
-        while old_head != FREE_LIST_EMPTY {
-            let offset = decode_offset(old_head).ok_or(KernelHeapError::CorruptFreeList)?;
-            let ptr = self.ptr_for_offset(offset);
-            let next = read_free_next(ptr);
-            if offset < page_offset || offset >= page_end {
-                write_free_next(ptr, new_head);
-                new_head = encode_offset(offset);
-            }
-            old_head = next;
-        }
-        self.free_heads[class].store(new_head, Ordering::Release);
-        self.page_live_blocks[page].store(0, Ordering::Release);
-        self.page_state[page].store(PAGE_FREE, Ordering::Release);
-        self.release_slab_page_count_locked(class)?;
-        Ok(())
-    }
-
-    fn validate_free_list_locked(&self, class: usize) -> Result<(), KernelHeapError> {
-        let block_size = SLAB_CLASSES[class];
-        let total_bytes = self.total_pages.load(Ordering::Acquire) * KERNEL_HEAP_PAGE_SIZE;
-        let max_blocks = self.free_list_step_limit_locked(class);
-        let mut seen = 0usize;
-        let mut cursor = self.free_heads[class].load(Ordering::Acquire);
-
-        while cursor != FREE_LIST_EMPTY {
-            if seen >= max_blocks {
-                return Err(KernelHeapError::CorruptFreeList);
-            }
-
-            let offset = decode_valid_offset(cursor, total_bytes, block_size)
-                .ok_or(KernelHeapError::CorruptFreeList)?;
-
-            cursor = read_free_next(self.ptr_for_offset(offset));
-            seen += 1;
-        }
-
         Ok(())
     }
 }

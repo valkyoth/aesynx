@@ -1,7 +1,7 @@
 use core::alloc::Layout;
 use core::sync::atomic::Ordering;
 
-use super::free_list::{encode_offset, write_free_next};
+mod slab;
 use super::test_support;
 use super::{KERNEL_HEAP_PAGE_SIZE, KernelHeapAllocator, KernelHeapError};
 
@@ -112,6 +112,45 @@ fn large_free_rejects_wrong_layout_without_releasing_run() -> Result<(), KernelH
 }
 
 #[test]
+fn single_page_run_cannot_be_freed_as_a_small_slab() -> Result<(), KernelHeapError> {
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
+    let page = Layout::from_size_align(1, KERNEL_HEAP_PAGE_SIZE)
+        .map_err(|_| KernelHeapError::InvalidLayout)?;
+    let ptr = allocator.allocate_checked(page)?;
+    assert_eq!(
+        allocator.deallocate_checked(ptr, Layout::new::<u8>()),
+        Err(KernelHeapError::InvalidFree)
+    );
+    assert_eq!(allocator.allocated_bytes()?, KERNEL_HEAP_PAGE_SIZE);
+    allocator.deallocate_checked(ptr, page)
+}
+
+#[test]
+fn page_run_checks_length_and_tail_before_changing_state() -> Result<(), KernelHeapError> {
+    let mut heap = TestHeap::new(0);
+    let allocator = heap.init_allocator()?;
+    let layout = Layout::new::<[u8; KERNEL_HEAP_PAGE_SIZE * 3]>();
+    let ptr = allocator.allocate_checked(layout)?;
+    let tail = &allocator.page_state[2];
+    let saved = tail.swap(super::layout::PAGE_FREE, Ordering::Relaxed);
+    assert_eq!(
+        allocator.deallocate_checked(ptr, layout),
+        Err(KernelHeapError::InvalidFree)
+    );
+    tail.store(saved, Ordering::Relaxed);
+    let run = &allocator.run_pages[0];
+    let pages = run.swap(usize::MAX, Ordering::Relaxed);
+    assert_eq!(
+        allocator.deallocate_checked(ptr, layout),
+        Err(KernelHeapError::InvalidFree)
+    );
+    run.store(pages, Ordering::Relaxed);
+    assert_eq!(allocator.allocated_bytes()?, layout.size());
+    allocator.deallocate_checked(ptr, layout)
+}
+
+#[test]
 fn invalid_slab_free_is_reported_without_releasing_block() -> Result<(), KernelHeapError> {
     let mut heap = TestHeap::new(0);
     let allocator = heap.init_allocator()?;
@@ -150,24 +189,6 @@ fn double_free_is_reported_without_reallocating_block() -> Result<(), KernelHeap
 }
 
 #[test]
-fn free_list_scan_limit_tracks_allocated_slab_pages() -> Result<(), KernelHeapError> {
-    let mut heap = TestHeap::new(0);
-    let allocator = heap.init_allocator()?;
-    let layout =
-        Layout::from_size_align(64, 64).map_err(|_error| KernelHeapError::InvalidLayout)?;
-
-    assert_eq!(allocator.free_list_step_limit_locked(2), 0);
-    let ptr = allocator.allocate_checked(layout)?;
-    assert_eq!(
-        allocator.free_list_step_limit_locked(2),
-        KERNEL_HEAP_PAGE_SIZE / 64
-    );
-    allocator.deallocate_checked(ptr, layout)?;
-    assert_eq!(allocator.free_list_step_limit_locked(2), 0);
-    Ok(())
-}
-
-#[test]
 fn heap_accounting_underflow_is_visible_without_saturating() -> Result<(), KernelHeapError> {
     let mut heap = TestHeap::new(0);
     let allocator = heap.init_allocator()?;
@@ -192,87 +213,6 @@ fn heap_accounting_overflow_is_visible_without_panic() -> Result<(), KernelHeapE
     assert_eq!(allocator.allocated_bytes()?, usize::MAX - 1);
     assert!(allocator.stats()?.accounting_overflow_detected);
     assert!(!allocator.stats()?.corrupt_free_list_detected);
-    Ok(())
-}
-
-#[test]
-fn slab_page_counter_underflow_is_visible_without_wrapping() -> Result<(), KernelHeapError> {
-    let mut heap = TestHeap::new(0);
-    let allocator = heap.init_allocator()?;
-
-    assert_eq!(
-        allocator.release_slab_page_count_locked(2),
-        Err(KernelHeapError::CorruptFreeList)
-    );
-
-    assert_eq!(allocator.free_list_step_limit_locked(2), 0);
-    assert!(allocator.stats()?.corrupt_free_list_detected);
-    Ok(())
-}
-
-#[test]
-fn corrupt_free_list_head_is_rejected_before_pointer_deref() -> Result<(), KernelHeapError> {
-    let mut heap = TestHeap::new(0);
-    let allocator = heap.init_allocator()?;
-    let layout =
-        Layout::from_size_align(64, 64).map_err(|_error| KernelHeapError::InvalidLayout)?;
-    let first = allocator.allocate_checked(layout)?;
-    let second = allocator.allocate_checked(layout)?;
-    let out_of_heap_offset = (KERNEL_HEAP_PAGE_SIZE * 8) + 64;
-
-    allocator.deallocate_checked(first, layout)?;
-    write_free_next(first, encode_offset(out_of_heap_offset));
-    assert_eq!(
-        allocator.deallocate_checked(second, layout),
-        Err(KernelHeapError::CorruptFreeList)
-    );
-    assert!(allocator.stats()?.corrupt_free_list_detected);
-    assert_ne!(allocator.allocated_bytes()?, 0);
-    Ok(())
-}
-
-#[test]
-fn cyclic_free_list_is_rejected_instead_of_looping() -> Result<(), KernelHeapError> {
-    let mut heap = TestHeap::new(0);
-    let allocator = heap.init_allocator()?;
-    let layout =
-        Layout::from_size_align(64, 64).map_err(|_error| KernelHeapError::InvalidLayout)?;
-    let first = allocator.allocate_checked(layout)?;
-    let second = allocator.allocate_checked(layout)?;
-
-    allocator.deallocate_checked(first, layout)?;
-    let offset = allocator.offset_for_ptr_for_test(first)?;
-    write_free_next(first, encode_offset(offset));
-    assert_eq!(
-        allocator.deallocate_checked(second, layout),
-        Err(KernelHeapError::CorruptFreeList)
-    );
-    assert!(allocator.stats()?.corrupt_free_list_detected);
-    assert_ne!(allocator.allocated_bytes()?, 0);
-    Ok(())
-}
-
-#[test]
-fn corrupt_free_list_allocation_head_is_rejected_before_pointer_deref()
--> Result<(), KernelHeapError> {
-    let mut heap = TestHeap::new(0);
-    let allocator = heap.init_allocator()?;
-    let layout =
-        Layout::from_size_align(64, 64).map_err(|_error| KernelHeapError::InvalidLayout)?;
-    let ptr = allocator.allocate_checked(layout)?;
-    let live = allocator.allocate_checked(layout)?;
-    let out_of_heap_offset = (KERNEL_HEAP_PAGE_SIZE * 8) + 64;
-
-    allocator.deallocate_checked(ptr, layout)?;
-    write_free_next(ptr, encode_offset(out_of_heap_offset));
-    assert_eq!(allocator.allocate_checked(layout), Ok(ptr));
-    assert_eq!(
-        allocator.allocate_checked(layout),
-        Err(KernelHeapError::CorruptFreeList)
-    );
-    assert!(allocator.stats()?.corrupt_free_list_detected);
-    assert_ne!(allocator.allocated_bytes()?, 0);
-    assert_ne!(ptr, live);
     Ok(())
 }
 

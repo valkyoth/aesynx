@@ -1,20 +1,14 @@
 use core::sync::atomic::Ordering;
 
 use super::allocator::KernelHeapAllocator;
-use super::free_list::{FREE_LIST_EMPTY, decode_valid_offset, read_free_next};
-use super::layout::{
-    KERNEL_HEAP_PAGE_SIZE, KERNEL_HEAP_PAGES, PAGE_FREE, SLAB_CLASS_COUNT, SLAB_CLASSES,
-};
+use super::layout::{KERNEL_HEAP_PAGE_SIZE, KERNEL_HEAP_PAGES, PAGE_FREE};
 use super::lock::HeapLockGuard;
 use super::stats::KernelHeapError;
 
 impl KernelHeapAllocator {
     pub(super) fn reset_metadata(&self) {
-        let mut index = 0usize;
-        while index < SLAB_CLASS_COUNT {
-            self.free_heads[index].store(FREE_LIST_EMPTY, Ordering::Release);
-            index += 1;
-        }
+        // Slot maps and partial-page sets start empty in new(). Initialization
+        // is one-shot and an unsuccessful attempt cannot publish allocations.
         let mut page = 0usize;
         while page < KERNEL_HEAP_PAGES {
             self.page_state[page].store(PAGE_FREE, Ordering::Release);
@@ -32,11 +26,6 @@ impl KernelHeapAllocator {
         self.accounting_overflow_detected
             .store(0, Ordering::Release);
         self.corrupt_free_list_detected.store(0, Ordering::Release);
-        let mut class = 0usize;
-        while class < SLAB_CLASS_COUNT {
-            self.slab_pages_by_class[class].store(0, Ordering::Release);
-            class += 1;
-        }
     }
 
     pub(super) fn find_free_page_locked(&self) -> Result<usize, KernelHeapError> {
@@ -73,60 +62,6 @@ impl KernelHeapAllocator {
             start += cursor + 1;
         }
         Err(KernelHeapError::OutOfMemory)
-    }
-
-    pub(super) fn free_list_contains(
-        &self,
-        class: usize,
-        target_offset: usize,
-    ) -> Result<bool, KernelHeapError> {
-        let total_bytes = self.total_pages.load(Ordering::Acquire) * KERNEL_HEAP_PAGE_SIZE;
-        let block_size = SLAB_CLASSES[class];
-        let max_blocks = self.free_list_step_limit_locked(class);
-        let mut head = self.free_heads[class].load(Ordering::Acquire);
-        let mut seen = 0usize;
-        while head != FREE_LIST_EMPTY {
-            if seen >= max_blocks {
-                return Err(KernelHeapError::CorruptFreeList);
-            }
-            let offset = decode_valid_offset(head, total_bytes, block_size)
-                .ok_or(KernelHeapError::CorruptFreeList)?;
-            if offset == target_offset {
-                return Ok(true);
-            }
-            head = read_free_next(self.ptr_for_offset(offset));
-            seen += 1;
-        }
-        Ok(false)
-    }
-
-    pub(super) fn free_list_step_limit_locked(&self, class: usize) -> usize {
-        let blocks_per_page = KERNEL_HEAP_PAGE_SIZE / SLAB_CLASSES[class];
-        let slab_pages = self.slab_pages_by_class[class].load(Ordering::Acquire);
-        slab_pages * blocks_per_page
-    }
-
-    pub(super) fn release_slab_page_count_locked(
-        &self,
-        class: usize,
-    ) -> Result<(), KernelHeapError> {
-        let mut current = self.slab_pages_by_class[class].load(Ordering::Acquire);
-        loop {
-            let Some(next) = current.checked_sub(1) else {
-                self.corrupt_free_list_detected
-                    .fetch_add(1, Ordering::AcqRel);
-                return Err(KernelHeapError::CorruptFreeList);
-            };
-            match self.slab_pages_by_class[class].compare_exchange_weak(
-                current,
-                next,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => return Ok(()),
-                Err(actual) => current = actual,
-            }
-        }
     }
 
     pub(super) fn offset_for_ptr(&self, ptr: usize) -> Result<usize, KernelHeapError> {
@@ -199,10 +134,5 @@ impl KernelHeapAllocator {
 
     pub(super) fn lock(&self) -> Result<HeapLockGuard<'_>, KernelHeapError> {
         HeapLockGuard::lock(&self.locked).map_err(KernelHeapError::from)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn offset_for_ptr_for_test(&self, ptr: *mut u8) -> Result<usize, KernelHeapError> {
-        self.offset_for_ptr(ptr.addr())
     }
 }

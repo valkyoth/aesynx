@@ -119,8 +119,9 @@ Address-space activation and CPU hardening:
   DRBG self-tests exist, and reports only redacted booleans before
   `[TEST] entropy-policy=ok`.
 - A bounded static kernel heap is initialized after CR3 activation and CPU
-  hardening; fixed slab classes cover small allocations, page-sized runs cover
-  larger allocations, and QEMU smokes `Box`, `Vec`, `BTreeMap`, slab reuse,
+  hardening. Small allocations use per-page slot bitmaps instead of storing
+  allocator links in freed blocks. Larger allocations use page-sized runs.
+  QEMU smokes `Box`, `Vec`, `BTreeMap`, slab reuse,
   page-run allocation/free, stress allocation/free, invalid-free telemetry,
   double-free detection, and explicit OOM rejection before `[TEST] heap=ok`.
 - A fixed-capacity kernel capability table is smoke-tested after CR3 activation:

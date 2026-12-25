@@ -1,48 +1,61 @@
-pub const FREE_LIST_EMPTY: usize = 0;
+use core::sync::atomic::{AtomicU64, Ordering};
 
-pub(super) fn encode_offset(offset: usize) -> usize {
-    offset + 1
-}
+use super::layout::{KERNEL_HEAP_PAGE_SIZE, KERNEL_HEAP_PAGES, SLAB_CLASSES};
+use super::stats::KernelHeapError;
 
-pub(super) const fn decode_offset(encoded: usize) -> Option<usize> {
-    encoded.checked_sub(1)
-}
+const BITS: usize = u64::BITS as usize;
+const WORDS: usize = (KERNEL_HEAP_PAGE_SIZE / SLAB_CLASSES[0]).div_ceil(BITS);
+const _: () = assert!(KERNEL_HEAP_PAGES <= BITS);
+const _: () = assert!(SLAB_CLASSES[0] * WORDS * BITS == KERNEL_HEAP_PAGE_SIZE);
 
-pub(super) const fn valid_free_offset(
-    offset: usize,
-    total_bytes: usize,
-    block_size: usize,
-) -> bool {
-    offset < total_bytes && offset.is_multiple_of(block_size)
-}
+// One bit per live slot, never a link stored in memory returned to the caller.
+// All bitmap operations run under the same IRQ-masking lock as page_state.
+pub(super) struct SlabSlots([AtomicU64; WORDS]);
 
-pub(super) const fn decode_valid_offset(
-    encoded: usize,
-    total_bytes: usize,
-    block_size: usize,
-) -> Option<usize> {
-    let offset = match decode_offset(encoded) {
-        Some(offset) => offset,
-        None => return None,
-    };
-    if valid_free_offset(offset, total_bytes, block_size) {
-        Some(offset)
-    } else {
-        None
+impl SlabSlots {
+    pub(super) const fn new() -> Self {
+        Self([const { AtomicU64::new(0) }; WORDS])
     }
-}
 
-pub(super) fn read_free_next(ptr: *mut u8) -> usize {
-    // SAFETY: Free-list links are stored only in currently free heap blocks.
-    // All slab classes are at least pointer-sized and naturally aligned.
-    unsafe { (ptr as *const usize).read() }
-}
+    pub(super) fn validate(&self, capacity: usize, live: usize) -> Result<(), KernelHeapError> {
+        let mut occupied = 0;
+        for (index, word) in self.0.iter().enumerate() {
+            let bits = word.load(Ordering::Relaxed);
+            let valid = capacity.saturating_sub(index * BITS);
+            if valid < BITS && bits >> valid != 0 {
+                return Err(KernelHeapError::CorruptFreeList);
+            }
+            occupied += bits.count_ones() as usize;
+        }
+        if occupied != live {
+            return Err(KernelHeapError::CorruptFreeList);
+        }
+        Ok(())
+    }
 
-pub(super) fn write_free_next(ptr: *mut u8, next: usize) {
-    // SAFETY: Free-list links are written only into currently free heap blocks.
-    // All slab classes are at least pointer-sized and naturally aligned.
-    unsafe {
-        (ptr as *mut usize).write(next);
+    pub(super) fn first_free(&self, capacity: usize) -> Result<usize, KernelHeapError> {
+        for (index, word) in self.0.iter().enumerate() {
+            let bit = word.load(Ordering::Relaxed).trailing_ones() as usize;
+            let slot = index * BITS + bit;
+            if bit < BITS && slot < capacity {
+                return Ok(slot);
+            }
+        }
+        Err(KernelHeapError::CorruptFreeList)
+    }
+
+    pub(super) fn contains(&self, slot: usize) -> bool {
+        self.0[slot / BITS].load(Ordering::Relaxed) & (1 << (slot % BITS)) != 0
+    }
+
+    pub(super) fn set(&self, slot: usize, live: bool) {
+        let word = &self.0[slot / BITS];
+        let old = word.load(Ordering::Relaxed);
+        let mask = 1 << (slot % BITS);
+        word.store(
+            if live { old | mask } else { old & !mask },
+            Ordering::Relaxed,
+        );
     }
 }
 
@@ -57,11 +70,19 @@ pub(super) fn zero_heap_bytes(ptr: *mut u8, len: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{FREE_LIST_EMPTY, decode_offset, encode_offset};
+    use super::{KernelHeapError, SlabSlots};
 
     #[test]
-    fn free_list_offset_decode_rejects_empty_sentinel() {
-        assert_eq!(decode_offset(FREE_LIST_EMPTY), None);
-        assert_eq!(decode_offset(encode_offset(4096)), Some(4096));
+    fn padding_bits_and_inconsistent_occupancy_are_never_valid() {
+        let slots = SlabSlots::new();
+        slots.set(1, true);
+        assert_eq!(slots.validate(2, 1), Ok(()));
+        assert_eq!(slots.validate(2, 0), Err(KernelHeapError::CorruptFreeList));
+        slots.set(2, true);
+        assert_eq!(slots.validate(2, 2), Err(KernelHeapError::CorruptFreeList));
+        slots.set(2, false);
+        slots.set(255, true);
+        assert_eq!(slots.validate(2, 2), Err(KernelHeapError::CorruptFreeList));
+        assert_eq!(slots.validate(256, 2), Ok(()));
     }
 }

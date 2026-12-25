@@ -211,15 +211,20 @@ owned storage.
 
 ## Kernel Heap
 
-The current heap remains a bounded static heap. Before multicore activation or
-material heap growth:
+The current 256 KiB static heap tracks at most 64 pages. Each slab class
+has a mask of partially occupied pages. A free checks four 64-bit words on
+the affected page against its live count, then tests the exact slot. Neither
+ordinary slab free nor empty-page reclamation walks other blocks. Searching
+for fresh pages or large runs and clearing memory still take place with
+interrupts masked. Before multicore activation or material heap growth:
 
 - The backing store must move away from the current `static mut` raw-address
   pattern.
 - IRQ-masked heap sections must have bounded latency, or bulk work must move
   outside the lock in a two-phase design.
-- Membership checks for free-list/double-free detection must become O(1) or
-  stay bounded by a documented small static capacity.
+- Preserve the fixed bound on slab membership checks when replacing the
+  single-word partial-page mask. Measure the separate page-run and clearing
+  costs before changing capacity.
 - Per-core heaps or ownership-partitioned arenas should be preferred over one
   global hot lock.
 

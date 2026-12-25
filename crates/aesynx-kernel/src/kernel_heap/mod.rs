@@ -15,6 +15,7 @@ mod free_list;
 mod global_alloc;
 mod layout;
 mod lock;
+mod slab;
 mod stats;
 
 use alloc::boxed::Box;
