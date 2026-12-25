@@ -99,6 +99,17 @@ Limitations: CLI blocks local maskable interrupts only; it neither excludes NMIs
 ```
 
 ```text
+Location: crates/aesynx-arch-x86_64/src/lib.rs
+Status: compiler ordering corrected in v0.37.0.2
+Purpose: mask and restore local interrupts around critical sections
+Preconditions: ring 0; enable only with interrupt handling configured and when allowed by the caller's saved state or explicit setup
+Unsafe operation: core::arch::asm! CLI and STI in disable_interrupts and enable_interrupts
+Safety argument: both helpers omit nomem to keep interrupt-visible memory accesses on the correct side of the mask change. The heap guard releases its lock before restoring a previously enabled IF.
+Tests/evidence: perl scripts/check-cpu-halt.pl checks both LLVM memory clobbers; QEMU exercises the timer and heap paths
+Limitations: compiler barriers do not provide cross-core synchronization or device ordering
+```
+
+```text
 Location: crates/aesynx-arch-x86_64/src/registers.rs
 Status: active in v0.6; expanded in v0.16.2
 Purpose: capture a redacted early x86_64 register summary for panic diagnostics and expose the reviewed CR3 load primitive used by kernel-owned address-space activation

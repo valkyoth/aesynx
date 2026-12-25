@@ -56,19 +56,20 @@ impl ArchCpu for X86_64 {
     fn enable_interrupts() -> Result<(), ArchError> {
         // SAFETY: `sti` enables maskable interrupts for the current CPU. Aesynx
         // calls this only after installing IDT entries and configuring the
-        // interrupt controller for the active smoke path.
+        // interrupt controller for the active smoke path. Omit nomem so
+        // the compiler keeps prior stores, including heap unlock, before STI.
         unsafe {
-            core::arch::asm!("sti", options(nomem, nostack, preserves_flags));
+            core::arch::asm!("sti", options(nostack, preserves_flags));
         }
         Ok(())
     }
 
     #[allow(unsafe_code)]
     fn disable_interrupts() -> Result<(), ArchError> {
-        // SAFETY: `cli` disables maskable interrupts for the current CPU and
-        // does not access Rust memory.
+        // SAFETY: In ring 0, CLI masks local interrupts. Omit nomem so the
+        // compiler cannot hoist protected accesses before the mask.
         unsafe {
-            core::arch::asm!("cli", options(nomem, nostack, preserves_flags));
+            core::arch::asm!("cli", options(nostack, preserves_flags));
         }
         Ok(())
     }
