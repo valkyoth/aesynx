@@ -8,7 +8,7 @@ use core::cell::Cell;
 use core::marker::PhantomData;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use aesynx_ai_policy::ScheduleFeatures;
+use aesynx_ai_policy::{FIXED_POINT_SCALE, ScheduleFeatures};
 
 pub use event::{
     BootPhaseTelemetryEvent, CapabilityFaultTelemetryEvent, PerCoreEventRing,
@@ -20,8 +20,9 @@ pub use scheduler::{
 };
 
 pub const MAX_SCHEDULE_QUEUE_FEATURE: u32 = 4096;
-pub const MAX_SCHEDULE_COUNTER_FEATURE: u32 = 1_000_000;
-pub const MAX_SCHEDULE_RATIO_FEATURE: u32 = 10_000;
+pub const MAX_SCHEDULE_COUNTER_FEATURE: u32 = FIXED_POINT_SCALE;
+pub const MAX_SCHEDULE_RATIO_FEATURE: u32 = FIXED_POINT_SCALE;
+const _: () = assert!(MAX_SCHEDULE_QUEUE_FEATURE <= FIXED_POINT_SCALE);
 
 #[derive(Debug, Default)]
 pub struct CoreTelemetry {
@@ -412,6 +413,27 @@ mod tests {
     }
 
     #[test]
+    fn exported_migration_cost_stays_in_the_policy_domain() {
+        let scale = aesynx_ai_policy::FIXED_POINT_SCALE;
+        for (incoming, outgoing, expected) in [
+            (0, 0, 0),
+            (u64::from(scale) - 1, 0, scale - 1),
+            (u64::from(scale) - 1, 1, scale),
+            (u64::from(scale), 1, scale),
+            (u64::MAX, u64::MAX, scale),
+        ] {
+            let features = CoreTelemetrySnapshot {
+                migrations_in: incoming,
+                migrations_out: outgoing,
+                ..CoreTelemetrySnapshot::default()
+            }
+            .redacted_schedule_features();
+            assert_eq!(features.validate(), Ok(features));
+            assert_eq!(features.migration_cost, expected);
+        }
+    }
+
+    #[test]
     fn core_telemetry_redaction_clamps_untrusted_counters() {
         let features = CoreTelemetrySnapshot {
             run_queue_len: u64::MAX,
@@ -431,6 +453,7 @@ mod tests {
         assert_eq!(features.queue_pressure, MAX_SCHEDULE_QUEUE_FEATURE);
         assert_eq!(features.idle_ratio, MAX_SCHEDULE_RATIO_FEATURE);
         assert_eq!(features.migration_cost, MAX_SCHEDULE_COUNTER_FEATURE);
+        assert_eq!(features.validate(), Ok(features));
     }
 
     #[test]
