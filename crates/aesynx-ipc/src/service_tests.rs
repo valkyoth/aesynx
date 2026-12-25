@@ -5,8 +5,8 @@ use aesynx_abi::{CoreId, MessageId};
 
 use crate::{
     CompletionStatus, InlineBytes, LiveCoreSet, MessageKind, MessagePayload, ObservedEntry,
-    QueueSetError, RequestError, RingQueueError, ServiceCompletion, ServiceKind, ServiceQueueSet,
-    ServiceRequest, ServiceRingQueue, ValidatedCoreId,
+    QueueSetError, RequestError, RingQueueError, ServiceCompletion, ServiceKind, ServiceQueuePair,
+    ServiceQueueSet, ServiceRequest, ServiceRingQueue, ValidatedCoreId,
 };
 
 struct TestCoreSet;
@@ -105,7 +105,7 @@ fn service_debug_output_redacts_request_identity_and_payloads() -> Result<(), Re
 fn service_ring_queue_rejects_zero_capacity() {
     let queue = ServiceRingQueue::<ServiceRequest, 0>::new(CoreId::new(1));
 
-    assert_eq!(queue, Err(RingQueueError::ZeroCapacity));
+    assert!(matches!(queue, Err(RingQueueError::ZeroCapacity)));
 }
 
 #[test]
@@ -134,9 +134,9 @@ fn service_ring_queue_full_push_does_not_mutate_state() -> Result<(), RingQueueE
     let mut queue = ServiceRingQueue::<ServiceRequest, 1>::new(owner)?;
 
     assert_eq!(queue.push(owner, first), Ok(()));
-    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.len(owner), Ok(1));
     assert_eq!(queue.push(owner, second), Err(RingQueueError::Full));
-    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.len(owner), Ok(1));
     assert_eq!(queue.pop(owner).map(ObservedEntry::into_value), Ok(first));
 
     Ok(())
@@ -147,9 +147,9 @@ fn service_ring_queue_empty_pop_does_not_mutate_state() -> Result<(), RingQueueE
     let owner = CoreId::new(1);
     let mut queue = ServiceRingQueue::<ServiceRequest, 1>::new(owner)?;
 
-    assert_eq!(queue.len(), 0);
+    assert_eq!(queue.len(owner), Ok(0));
     assert_eq!(queue.pop(owner), Err(RingQueueError::Empty));
-    assert_eq!(queue.len(), 0);
+    assert_eq!(queue.len(owner), Ok(0));
 
     Ok(())
 }
@@ -185,16 +185,70 @@ fn service_ring_queue_rejects_non_owner_without_mutation() -> Result<(), RingQue
     let mut queue = ServiceRingQueue::<ServiceRequest, 1>::new(owner)?;
 
     assert_eq!(queue.owner_core(), owner);
+    assert_eq!(queue.len(other), Err(RingQueueError::OwnerMismatch));
+    assert_eq!(queue.is_empty(other), Err(RingQueueError::OwnerMismatch));
+    assert_eq!(queue.is_full(other), Err(RingQueueError::OwnerMismatch));
+    assert_eq!(queue.is_empty(owner), Ok(true));
     assert_eq!(queue.push(other, first), Err(RingQueueError::OwnerMismatch));
-    assert_eq!(queue.len(), 0);
+    assert_eq!(queue.len(owner), Ok(0));
     assert_eq!(queue.pop(other), Err(RingQueueError::OwnerMismatch));
-    assert_eq!(queue.len(), 0);
+    assert_eq!(queue.len(owner), Ok(0));
     assert_eq!(queue.push(owner, second), Ok(()));
-    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.len(other), Err(RingQueueError::OwnerMismatch));
+    assert_eq!(queue.is_full(other), Err(RingQueueError::OwnerMismatch));
+    assert_eq!(queue.is_empty(other), Err(RingQueueError::OwnerMismatch));
+    assert_eq!(queue.is_full(owner), Ok(true));
+    assert_eq!(queue.len(owner), Ok(1));
     assert_eq!(queue.pop(other), Err(RingQueueError::OwnerMismatch));
-    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.len(owner), Ok(1));
     assert_eq!(queue.pop(owner).map(ObservedEntry::into_value), Ok(second));
 
+    Ok(())
+}
+
+#[test]
+fn service_queue_pair_only_reports_counts_to_owner() -> Result<(), RingQueueError> {
+    let owner = CoreId::new(1);
+    let other = CoreId::new(2);
+    let mut pair = ServiceQueuePair::<2, 1>::new(owner)?;
+    let first = request(1, ServiceKind::Log)?;
+    let completion = ServiceCompletion::new(
+        first.id(),
+        CompletionStatus::Completed,
+        MessagePayload::Empty,
+    );
+    pair.push_request(owner, first)?;
+    pair.push_request(owner, request(2, ServiceKind::Log)?)?;
+    assert_eq!(
+        pair.pending_requests(other),
+        Err(RingQueueError::OwnerMismatch)
+    );
+    assert_eq!(
+        pair.pending_completions(other),
+        Err(RingQueueError::OwnerMismatch)
+    );
+    assert_eq!(pair.pending_requests(owner), Ok(2));
+    assert_eq!(pair.pending_completions(owner), Ok(0));
+    assert_eq!(pair.pop_request(owner)?.into_value(), first);
+    pair.push_completion(owner, completion)?;
+    assert_eq!(
+        pair.pending_completions(other),
+        Err(RingQueueError::OwnerMismatch)
+    );
+    assert_eq!(pair.pending_completions(owner), Ok(1));
+    assert_eq!(pair.pop_completion(owner)?.into_value(), completion);
+    assert_eq!(pair.pending_completions(owner), Ok(0));
+    assert_eq!(pair.pending_requests(owner), Ok(1));
+    Ok(())
+}
+
+#[test]
+fn service_queue_debug_does_not_report_occupancy() -> Result<(), RingQueueError> {
+    let owner = CoreId::new(1);
+    let mut pair = ServiceQueuePair::<1, 1>::new(owner)?;
+    let empty = format!("{pair:?}");
+    pair.push_request(owner, request(1, ServiceKind::Log)?)?;
+    assert_eq!(format!("{pair:?}"), empty);
     Ok(())
 }
 

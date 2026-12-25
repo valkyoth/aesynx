@@ -1,4 +1,4 @@
-use core::sync::atomic::Ordering;
+use core::{fmt, sync::atomic::Ordering};
 
 use aesynx_abi::CoreId;
 
@@ -62,16 +62,23 @@ impl QueueOrderingEvidence {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// A sequential ring. The caller ID is supplied by the kernel, not discovered
+/// from the CPU. Ordering evidence describes a contract, not synchronization.
 pub struct ServiceRingQueue<T: Copy, const CAPACITY: usize> {
-    // Non-Sync by design: the current queue is a single-owner `&mut self`
-    // structure. Future shared-memory or SMP service rings must add external
-    // synchronization and real atomic head/tail or slot-validity ordering.
     owner_core: CoreId,
     slots: [Option<PublishedEntry<T>>; CAPACITY],
     head: usize,
     tail: usize,
     len: usize,
+}
+
+impl<T: Copy, const CAPACITY: usize> fmt::Debug for ServiceRingQueue<T, CAPACITY> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ServiceRingQueue")
+            .field("capacity", &CAPACITY)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<T: Copy, const CAPACITY: usize> ServiceRingQueue<T, CAPACITY> {
@@ -90,8 +97,7 @@ impl<T: Copy, const CAPACITY: usize> ServiceRingQueue<T, CAPACITY> {
     }
 
     pub fn push(&mut self, caller: CoreId, value: T) -> Result<(), RingQueueError> {
-        self.require_owner(caller)?;
-        if self.is_full() {
+        if self.is_full(caller)? {
             return Err(RingQueueError::Full);
         }
 
@@ -106,8 +112,7 @@ impl<T: Copy, const CAPACITY: usize> ServiceRingQueue<T, CAPACITY> {
     }
 
     pub fn pop(&mut self, caller: CoreId) -> Result<ObservedEntry<T>, RingQueueError> {
-        self.require_owner(caller)?;
-        if self.is_empty() {
+        if self.is_empty(caller)? {
             return Err(RingQueueError::Empty);
         }
 
@@ -133,19 +138,19 @@ impl<T: Copy, const CAPACITY: usize> ServiceRingQueue<T, CAPACITY> {
         CAPACITY
     }
 
-    #[must_use]
-    pub const fn len(&self) -> usize {
-        self.len
+    pub const fn len(&self, caller: CoreId) -> Result<usize, RingQueueError> {
+        if caller.get() != self.owner_core.get() {
+            return Err(RingQueueError::OwnerMismatch);
+        }
+        Ok(self.len)
     }
 
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.len == 0
+    pub fn is_empty(&self, caller: CoreId) -> Result<bool, RingQueueError> {
+        Ok(self.len(caller)? == 0)
     }
 
-    #[must_use]
-    pub const fn is_full(&self) -> bool {
-        self.len == CAPACITY
+    pub fn is_full(&self, caller: CoreId) -> Result<bool, RingQueueError> {
+        Ok(self.len(caller)? == CAPACITY)
     }
 
     #[must_use]
@@ -153,17 +158,9 @@ impl<T: Copy, const CAPACITY: usize> ServiceRingQueue<T, CAPACITY> {
         let next = index.wrapping_add(1);
         if next == CAPACITY { 0 } else { next }
     }
-
-    const fn require_owner(&self, caller: CoreId) -> Result<(), RingQueueError> {
-        if caller.get() != self.owner_core.get() {
-            return Err(RingQueueError::OwnerMismatch);
-        }
-
-        Ok(())
-    }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ServiceQueuePair<const REQUESTS: usize, const COMPLETIONS: usize> {
     submit: ServiceRingQueue<ServiceRequest, REQUESTS>,
     complete: ServiceRingQueue<ServiceCompletion, COMPLETIONS>,
@@ -211,14 +208,12 @@ impl<const REQUESTS: usize, const COMPLETIONS: usize> ServiceQueuePair<REQUESTS,
         self.complete.pop(caller)
     }
 
-    #[must_use]
-    pub const fn pending_requests(&self) -> usize {
-        self.submit.len()
+    pub const fn pending_requests(&self, caller: CoreId) -> Result<usize, RingQueueError> {
+        self.submit.len(caller)
     }
 
-    #[must_use]
-    pub const fn pending_completions(&self) -> usize {
-        self.complete.len()
+    pub const fn pending_completions(&self, caller: CoreId) -> Result<usize, RingQueueError> {
+        self.complete.len(caller)
     }
 
     #[must_use]
@@ -227,7 +222,7 @@ impl<const REQUESTS: usize, const COMPLETIONS: usize> ServiceQueuePair<REQUESTS,
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ServiceQueueSet<const REQUESTS: usize, const COMPLETIONS: usize> {
     log: ServiceQueuePair<REQUESTS, COMPLETIONS>,
     timer: ServiceQueuePair<REQUESTS, COMPLETIONS>,
@@ -299,14 +294,18 @@ impl<const REQUESTS: usize, const COMPLETIONS: usize> ServiceQueueSet<REQUESTS, 
             return Err(error);
         }
 
-        match service {
-            ServiceKind::Log => Ok(self.log.pending_requests()),
-            ServiceKind::Timer => Ok(self.timer.pending_requests()),
-            ServiceKind::Object => Ok(self.object.pending_requests()),
+        let pair = match service {
+            ServiceKind::Log => &self.log,
+            ServiceKind::Timer => &self.timer,
+            ServiceKind::Object => &self.object,
             ServiceKind::Capability
             | ServiceKind::Memory
             | ServiceKind::Driver
-            | ServiceKind::Telemetry => Err(QueueSetError::UnsupportedService),
+            | ServiceKind::Telemetry => return Err(QueueSetError::UnsupportedService),
+        };
+        match pair.pending_requests(caller) {
+            Ok(count) => Ok(count),
+            Err(error) => Err(QueueSetError::Queue(error)),
         }
     }
 
