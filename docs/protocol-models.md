@@ -178,16 +178,26 @@ retirement is acknowledged. Unrelated nodes retain access. Controls check
 both a skipped fence and a [fence that leaves access usable](../models/protocols/EdgeKeepUsable.cfg).
 This assumes a common ordering point for conflicting
 decisions, not simultaneous execution across all owners.
-Promotion is an atomic decision: retire the dependency, mint a fresh root
-with the intersection of requested, child and policy rights, and append an
-immutable origin record. Provenance cannot carry revocation to that root.
+
+The parent journal atomically detaches the dependency, records a fresh
+**inactive** root with the intersection of requested, child and policy
+rights, and appends immutable provenance. This does not disable the old
+leaf on its owner. The journal retains a retirement obligation outside the
+detached subtree. The leaf owner fences the old incarnation, then the
+parent records its acknowledgement. Until then neither root activation
+nor completion of a revoke on the old path is allowed. Once acknowledged,
+these can proceed in either order. Provenance cannot revoke the fresh root.
 
 The [promotion run](../models/protocols/EdgePromotion.cfg) forces successful
-detachment followed by revocation of the original source. Both it and the
+detachment and delays the old leaf fence until both source and parent have
+retired. Both it and the
 [general run](../models/protocols/EdgeLifecycle.cfg) assume weak fairness
 of enabled progress, including replacement after a crash. Negative checks
 cover widened rights, promotion during a freeze, treating provenance as
-authority and finishing before every affected node retires.
+authority and finishing before every affected node retires. Three controls
+check [completion with a usable old leaf](../models/protocols/EdgeSkipOldLeaf.cfg),
+[completion without acknowledgement](../models/protocols/EdgeAssumeAck.cfg)
+and [early activation](../models/protocols/EdgeEarlyActivation.cfg).
 
 ### Missing evidence
 
@@ -216,6 +226,7 @@ not new Rust APIs:
 | `Prepare`, `Reserve`, `Commit` | Parent journal transaction, owner incarnations, reservation generations, audit placeholder and permit consumption. |
 | `ApplyCertificate`, `Publish` | Outgoing and inbound edge generation, parent epoch, child incarnation, pinned policy and publication result. |
 | `Promote`, `RequestFreeze`, `FenceNext`, `Retire` | Parent lineage, child-side approval, destination table, old and new incarnations, resulting rights, provenance link and traversal cursor. |
+| `RetireOldLeaf`, `AckOldLeaf`, `ActivateRoot`, `Finish` | Old owner fence, journal receipt bound to the promotion and old incarnation, then destination activation and old-path completion as distinct events. |
 | `RecoverEvidence`, `SealLoss`, `Reclaim` | Decision witness, participant fences, retired references, tombstone identity and outstanding backing obligations. |
 
 These checks abstract placement, identity and reservation evidence as fixed

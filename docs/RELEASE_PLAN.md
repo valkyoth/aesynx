@@ -2712,8 +2712,17 @@ new_root_rights <= requested_rights
   - destination capability-table slot and required audit capacity are reserved
     during prepare, not merely preflighted;
   - the destination principal cannot be redirected after prepare;
-  - promotion is atomic: either the old dependency remains intact, or the new
-    root exists and the old edge is retired;
+  - the promotion journal decision is atomic: either the old dependency
+    remains intact, or the new root exists inactive and the old edge is
+    detached with a durable outstanding retirement obligation;
+  - the old leaf owner must fence its local incarnation and acknowledge the
+    fence. Bind the acknowledgement to the promotion transaction, edge
+    generation, leaf incarnation and owner incarnation. Preserve the obligation
+    across parent recovery even when the detached edge is no longer traversed;
+  - until the journal records that acknowledgement, neither publish the new
+    root nor report revocation complete on the old path. Missing evidence
+    keeps the root inactive. Never infer acknowledgement from timeout or
+    an empty traversal queue;
   - promotion creates a new object incarnation and records inherited
     provenance;
   - promoted shared executable text follows these rules before it can become an
@@ -3269,9 +3278,13 @@ Verification:
   incarnation, edge generation, destination principal, and destination table
   incarnation, reserves destination table/audit capacity during prepare, and
   rejects destination principal redirection after prepare.
-- Host/model tests prove promotion is atomic: the old dependency remains live
-  on failure, or the new root exists with inherited provenance and the old edge
-  is retired.
+- Host/model tests distinguish an aborted promotion from committed detachment
+  with inherited provenance and pending local retirement. Delay the old leaf
+  fence until source and parent retire, then delay acknowledgement across
+  coordinator replacement. Reject stale acknowledgements. Check that the old
+  and new incarnations are never usable together and that neither activation
+  nor revocation completion precedes valid evidence. Exercise both orders
+  after acknowledgement.
 - Host/model tests prove immutable relation-policy identity cannot be
   reinterpreted after edge creation, weak policies cannot be installed through
   replay/peer negotiation/coordinator restart, and live policy migration

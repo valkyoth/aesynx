@@ -37,6 +37,9 @@ EdgeLifecycle EdgeFollowOrigin IndependentRoot
 EdgeLifecycle EdgeSkipChild CompleteCascade
 EdgeLifecycle EdgeNoLocalFence FenceBeforeRetire action
 EdgeLifecycle EdgeKeepUsable FenceBeforeRetire action
+EdgeLifecycle EdgeSkipOldLeaf RevokedMeansUnusable
+EdgeLifecycle EdgeAssumeAck CompletionEvidence
+EdgeLifecycle EdgeEarlyActivation SafeActivation
 
 EdgeRecovery EdgeRecovery
 EdgeRecovery EdgeCleanup
